@@ -1,0 +1,410 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * End-to-End Playwright verification for Online Store Session Explorer.
+ *
+ * Why this suite is structured this way:
+ * - Every test attaches listeners for `console` errors, uncaught `pageerror`
+ *   events, and unexpected HTTP >= 400 / failed network requests.
+ * - Covers all 5 views plus the 3 new Tab 1 input modes (Shopper Journey
+ *   Simulator, Custom Form with expandable headers, and JSON Import with live
+ *   HTTP 422 leakage guardrail rejection), animated gauge, Session Timeline SVG,
+ *   Misclassified Error Archetypes, and progressive disclosure panels.
+ */
+
+const PRODUCTION_INPUT_COLUMNS = [
+  "Administrative",
+  "Administrative_Duration",
+  "Informational",
+  "Informational_Duration",
+  "ProductRelated",
+  "ProductRelated_Duration",
+  "SpecialDay",
+  "Month",
+  "OperatingSystems",
+  "Browser",
+  "Region",
+  "TrafficType",
+  "VisitorType",
+  "Weekend",
+] as const;
+
+interface TelemetryRecorder {
+  consoleErrors: string[];
+  pageErrors: string[];
+  failedRequests: string[];
+  assertClean: () => void;
+}
+
+interface TelemetryOptions {
+  allowExpected422OnScore?: boolean;
+}
+
+function attachTelemetry(
+  page: Page,
+  options: TelemetryOptions = {},
+): TelemetryRecorder {
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  const failedRequests: string[] = [];
+
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      // Chromium logs a network console error when testing intentional HTTP 422 guardrail rejections.
+      if (
+        options.allowExpected422OnScore &&
+        msg.text().includes("status of 422")
+      ) {
+        return;
+      }
+      consoleErrors.push(msg.text());
+    }
+  });
+
+  page.on("pageerror", (err) => {
+    pageErrors.push(err.message);
+  });
+
+  page.on("response", (res) => {
+    if (res.status() >= 400) {
+      if (
+        options.allowExpected422OnScore &&
+        res.status() === 422 &&
+        res.url().includes("/api/score") &&
+        res.request().method() === "POST"
+      ) {
+        return;
+      }
+      failedRequests.push(`${res.status()} ${res.request().method()} ${res.url()}`);
+    }
+  });
+
+  page.on("requestfailed", (req) => {
+    failedRequests.push(
+      `FAILED ${req.method()} ${req.url()} (${req.failure()?.errorText ?? "unknown"})`,
+    );
+  });
+
+  return {
+    consoleErrors,
+    pageErrors,
+    failedRequests,
+    assertClean: () => {
+      expect(consoleErrors, `Unexpected console.error: ${consoleErrors.join("; ")}`).toEqual([]);
+      expect(pageErrors, `Unexpected pageerror: ${pageErrors.join("; ")}`).toEqual([]);
+      expect(failedRequests, `Unexpected failed requests: ${failedRequests.join("; ")}`).toEqual([]);
+    },
+  };
+}
+
+async function navigateToTab(
+  page: Page,
+  tabId: "scorer" | "guardrails" | "misclassified" | "metrics" | "holdout",
+): Promise<void> {
+  await page.getByTestId(`nav-tab-${tabId}`).click();
+}
+
+test.describe("Online Store Session Explorer E2E", () => {
+  test("View 1A: Masthead provenance, presets, Shopper Journey Simulator, and Custom Form", async ({
+    page,
+  }) => {
+    const telemetry = attachTelemetry(page);
+
+    const samplesPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/sessions/samples") && res.request().method() === "GET",
+    );
+    const initialScorePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.goto("/");
+    const [samplesRes, initialScoreRes] = await Promise.all([samplesPromise, initialScorePromise]);
+    expect(samplesRes.status()).toBe(200);
+    expect(initialScoreRes.status()).toBe(200);
+
+    // Health status pill & Model Provenance progressive disclosure drawer.
+    await expect(page.getByTestId("health-status-pill")).toContainText("API Online");
+    await expect(page.getByTestId("health-status-pill")).toContainText("0.22");
+    await page.getByTestId("model-provenance-toggle").click();
+    await expect(page.getByTestId("model-provenance-drawer")).toContainText(
+      "Calibrated_LGBM_CatBoost_Duo",
+    );
+
+    // Select a held-out preset (Borderline) and verify live scoring.
+    const borderlinePreset = page.getByTestId("preset-Borderline");
+    await expect(borderlinePreset).toBeVisible();
+    const presetScorePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await borderlinePreset.click();
+    expect((await presetScorePromise).status()).toBe(200);
+
+    // Mode A: Shopper Journey Simulator interactive storefront clicks.
+    const resetScorePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.getByTestId("reset-journey-btn").click();
+    expect((await resetScorePromise).status()).toBe(200);
+
+    const actionScorePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.getByTestId("action-compare-products").click();
+    const simRes = await actionScorePromise;
+    expect(simRes.status()).toBe(200);
+    const simBody = await simRes.json();
+    expect(simBody.features.ProductRelated).toBe(6);
+    await expect(page.getByTestId("journey-breadcrumb")).toContainText("Compared 5 Products");
+
+    // Mode B: Switch to Custom Form, edit inputs, submit, and expand 14-feature table.
+    await page.getByTestId("mode-form").click();
+    await page.getByTestId("input-ProductRelated").fill("110");
+    await page.getByTestId("input-ProductRelated_Duration").fill("4500");
+    await page.getByTestId("input-Month").selectOption("Nov");
+
+    const customScorePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.getByTestId("submit-score-btn").click();
+    const customScoreRes = await customScorePromise;
+    expect(customScoreRes.status()).toBe(200);
+    const customBody = await customScoreRes.json();
+    expect(customBody.features.ProductRelated).toBe(110);
+    expect(customBody.features.Month).toBe("Nov");
+
+    const expectedBadge =
+      customBody.predicted_label === 1 ? "Likely Buyer" : "Unlikely to Convert";
+    await expect(page.getByTestId("score-output-card")).toContainText(expectedBadge);
+    await expect(page.getByTestId("purchase-gauge")).toBeVisible();
+    await expect(page.getByTestId("score-probability")).toContainText(
+      `${(customBody.probability * 100).toFixed(2)}%`,
+    );
+    await expect(page.getByTestId("counterfactual-callout")).toContainText(
+      customBody.counterfactual_hint.message,
+    );
+    await expect(page.getByTestId("driver-bar-chart")).toBeVisible();
+
+    // Progressive disclosure: expand full 14-feature log-odds table.
+    await page.getByTestId("all-drivers-details").locator("summary").click();
+    await expect(page.getByTestId("all-drivers-details")).toContainText("ProductRelated");
+
+    telemetry.assertClean();
+  });
+
+  test("View 1B: Import JSON & Live HTTP 422 Zero-Leakage Guardrail Rejection", async ({
+    page,
+  }) => {
+    const telemetry = attachTelemetry(page, { allowExpected422OnScore: true });
+    await page.goto("/");
+
+    await page.getByTestId("mode-json").click();
+    await expect(page.getByTestId("json-import-panel")).toBeVisible();
+
+    // Load clean telemetry JSON -> HTTP 200.
+    const cleanPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.getByTestId("btn-load-clean-json").click();
+    expect((await cleanPromise).status()).toBe(200);
+
+    // Send leaky payload (+ PageValues) -> real HTTP 422 rejected by Pydantic extra="forbid".
+    const leakyPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.getByTestId("btn-test-leaky-json").click();
+    const leakyRes = await leakyPromise;
+    expect(leakyRes.status()).toBe(422);
+
+    const alert = page.getByTestId("guardrail-422-alert");
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText("Zero-Leakage Guardrail Triggered (HTTP 422)");
+    await expect(alert).toContainText("PageValues");
+
+    telemetry.assertClean();
+  });
+
+  test("View 2: Input Availability Timeline SVG, 14 inputs, and 4 excluded variables", async ({
+    page,
+  }) => {
+    const telemetry = attachTelemetry(page);
+    await page.goto("/");
+
+    const availabilityPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/input-availability") && res.request().method() === "GET",
+    );
+    await navigateToTab(page, "guardrails");
+    const availRes = await availabilityPromise;
+    expect(availRes.status()).toBe(200);
+
+    await expect(page.getByTestId("session-timeline-svg")).toBeVisible();
+
+    const includedTable = page.getByTestId("included-inputs-table");
+    for (const col of PRODUCTION_INPUT_COLUMNS) {
+      await expect(includedTable.getByText(col, { exact: true })).toBeVisible();
+    }
+
+    const excludedTable = page.getByTestId("excluded-variables-table");
+    for (const excluded of ["PageValues", "BounceRates", "ExitRates", "Revenue"]) {
+      await expect(excludedTable.getByText(excluded, { exact: true })).toBeVisible();
+    }
+
+    const main = page.getByRole("main");
+    await expect(main.getByText(/0\.9380/).first()).toBeVisible();
+    await expect(main.getByText(/0\.7775/).first()).toBeVisible();
+
+    telemetry.assertClean();
+  });
+
+  test("View 3: Misclassified Inspector renders error archetypes, FP/FN filters, and explanations", async ({
+    page,
+  }) => {
+    const telemetry = attachTelemetry(page);
+    await page.goto("/");
+
+    const initMiscPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/misclassified") && res.request().method() === "GET",
+    );
+    await navigateToTab(page, "misclassified");
+    expect((await initMiscPromise).status()).toBe(200);
+
+    await expect(page.getByTestId("total-fp-kpi")).toContainText("400");
+    await expect(page.getByTestId("total-fn-kpi")).toContainText("164");
+
+    const fpPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/misclassified") &&
+        res.url().includes("error_type=FP") &&
+        res.request().method() === "GET",
+    );
+    await page.getByTestId("filter-error-FP").click();
+    expect((await fpPromise).status()).toBe(200);
+    await expect(page.getByTestId("misclassified-detail")).toContainText("False Positive");
+    await expect(page.getByTestId("misclassified-detail")).toContainText("Why this case happened:");
+
+    const fnPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/misclassified") &&
+        res.url().includes("error_type=FN") &&
+        res.request().method() === "GET",
+    );
+    await page.getByTestId("filter-error-FN").click();
+    expect((await fnPromise).status()).toBe(200);
+    await expect(page.getByTestId("misclassified-detail")).toContainText("False Negative");
+    await expect(page.getByTestId("misclassified-detail")).toContainText(/pushes purchase odds/i);
+
+    telemetry.assertClean();
+  });
+
+  test("View 4: Held-Out Evaluation Metrics displays Precision, Recall, ROC-AUC, and reproducibility receipt", async ({
+    page,
+  }) => {
+    const telemetry = attachTelemetry(page);
+    await page.goto("/");
+
+    const metricsPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/metrics") && res.request().method() === "GET",
+    );
+    await navigateToTab(page, "metrics");
+    expect((await metricsPromise).status()).toBe(200);
+
+    await expect(page.getByTestId("metric-precision")).toContainText("35.28%");
+    await expect(page.getByTestId("metric-recall")).toContainText("57.07%");
+    await expect(page.getByTestId("metric-roc-auc")).toContainText("0.7775");
+
+    const main = page.getByRole("main");
+    await expect(main.getByText("1,659").first()).toBeVisible();
+    await expect(main.getByText("400").first()).toBeVisible();
+    await expect(main.getByText("164").first()).toBeVisible();
+    await expect(main.getByText("218").first()).toBeVisible();
+    await expect(page.getByTestId("benchmarks-table")).toContainText("Calibrated_LGBM_CatBoost_Duo");
+
+    await page.getByTestId("reproducibility-details").locator("summary").click();
+    await expect(page.getByTestId("reproducibility-details")).toContainText("Dataset SHA-256");
+
+    telemetry.assertClean();
+  });
+
+  test("View 5: Holdout Explorer browses 2,441 predictions, adjusts threshold slider, and renders calibration", async ({
+    page,
+  }) => {
+    const telemetry = attachTelemetry(page);
+    await page.goto("/");
+
+    const analysisPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/holdout/analysis") && res.request().method() === "GET",
+    );
+    const predsPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/holdout/predictions") && res.request().method() === "GET",
+    );
+    await navigateToTab(page, "holdout");
+
+    const [analysisRes, predsRes] = await Promise.all([analysisPromise, predsPromise]);
+    expect(analysisRes.status()).toBe(200);
+    expect(predsRes.status()).toBe(200);
+
+    await expect(page.getByTestId("holdout-pagination")).toContainText("2,441");
+    await expect(page.getByTestId("holdout-predictions-table")).toContainText(/sess_\d{5}/);
+
+    const nextPagePromise = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/holdout/predictions") &&
+        res.url().includes("offset=25") &&
+        res.request().method() === "GET",
+    );
+    await page.getByTestId("pagination-next").click();
+    expect((await nextPagePromise).status()).toBe(200);
+    await expect(page.getByTestId("holdout-pagination")).toContainText("page 2 of");
+
+    const svgCount = await page.getByRole("main").locator("svg").count();
+    expect(svgCount).toBeGreaterThanOrEqual(2);
+
+    const updatedAnalysisPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/holdout/analysis") &&
+        res.url().includes("selected_threshold=0.35") &&
+        res.request().method() === "GET",
+    );
+    const updatedPredsPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/holdout/predictions") &&
+        res.url().includes("threshold=0.35") &&
+        res.request().method() === "GET",
+    );
+    await page.getByTestId("threshold-slider").fill("0.35");
+    const [updAnalysisRes, updPredsRes] = await Promise.all([
+      updatedAnalysisPromise,
+      updatedPredsPromise,
+    ]);
+    expect(updAnalysisRes.status()).toBe(200);
+    expect(updPredsRes.status()).toBe(200);
+    await expect(page.getByTestId("threshold-value-readout")).toHaveText("0.35");
+
+    telemetry.assertClean();
+  });
+
+  test("Per-tab light paper themes apply distinct light backgrounds across all 5 tabs", async ({
+    page,
+  }) => {
+    const telemetry = attachTelemetry(page);
+    await page.goto("/");
+
+    const expectedBackgrounds = {
+      scorer: "rgb(239, 226, 198)",
+      guardrails: "rgb(220, 233, 223)",
+      misclassified: "rgb(228, 226, 242)",
+      metrics: "rgb(219, 230, 244)",
+      holdout: "rgb(234, 234, 215)",
+    } as const;
+
+    const shell = page.locator(".app-shell");
+    for (const [tabId, expectedRgb] of Object.entries(expectedBackgrounds)) {
+      await navigateToTab(
+        page,
+        tabId as keyof typeof expectedBackgrounds,
+      );
+      await expect(shell).toHaveAttribute("data-tab", tabId);
+      await expect(shell).toHaveCSS("background-color", expectedRgb);
+    }
+
+    telemetry.assertClean();
+  });
+});

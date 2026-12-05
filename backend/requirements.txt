@@ -8,9 +8,11 @@ catboost==1.2.10
 xgboost==3.4.1
 joblib==1.6.0
 
-# Backend API & Validation
+# Backend API, Validation & Test Client
 fastapi==0.165.1
 pydantic==2.14.4
+uvicorn==0.55.0
+httpx==0.29.0
 
 # Verification & Reproducible Audit Notebook
 pytest==9.2.0
