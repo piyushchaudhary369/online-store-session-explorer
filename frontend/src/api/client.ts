@@ -75,10 +75,20 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
   return new ApiError(message, res.status, details);
 }
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "")
+  .trim()
+  .replace(/\/+$/, "");
+
+export const HAS_REMOTE_API = API_BASE.length > 0;
+
+function resolveApiUrl(path: string): string {
+  return API_BASE ? `${API_BASE}${path}` : path;
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetch(resolveApiUrl(url), {
       headers: {
         Accept: "application/json",
         ...(init?.body ? { "Content-Type": "application/json" } : {}),
@@ -89,8 +99,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   } catch (err) {
     const reason =
       err instanceof Error ? err.message : "Network connection failed";
+    const hint = HAS_REMOTE_API
+      ? "If the backend just woke up from sleep, wait a few seconds and retry."
+      : "Verify the FastAPI server is running on port 8000.";
     throw new ApiError(
-      `Unable to reach the scoring API (${reason}). Verify the FastAPI server is running on port 8000.`,
+      `Unable to reach the scoring API (${reason}). ${hint}`,
       0
     );
   }

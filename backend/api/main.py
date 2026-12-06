@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import math
+import os
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
 
@@ -50,6 +51,20 @@ ALLOWED_CORS_ORIGINS: list[str] = [
     "http://localhost:4173",
     "http://127.0.0.1:4173",
 ]
+
+DEFAULT_CORS_ORIGIN_REGEX = r"^https://([a-zA-Z0-9-]+\.)*vercel\.app$"
+
+
+def _resolve_cors_settings() -> tuple[list[str], str | None]:
+    """Combine local dev origins with optional `CORS_ORIGINS` and `CORS_ORIGIN_REGEX` env vars."""
+    origins = list(ALLOWED_CORS_ORIGINS)
+    extra = os.getenv("CORS_ORIGINS", "")
+    for item in extra.split(","):
+        cleaned = item.strip().rstrip("/")
+        if cleaned and cleaned not in origins:
+            origins.append(cleaned)
+    regex = os.getenv("CORS_ORIGIN_REGEX", DEFAULT_CORS_ORIGIN_REGEX).strip()
+    return origins, (regex or None)
 
 
 @asynccontextmanager
@@ -108,10 +123,12 @@ def create_app() -> FastAPI:
             content={"detail": jsonable_encoder(sanitized_errors)},
         )
 
+    cors_origins, cors_origin_regex = _resolve_cors_settings()
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=ALLOWED_CORS_ORIGINS,
-        allow_credentials=True,
+        allow_origins=cors_origins,
+        allow_origin_regex=cors_origin_regex,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )

@@ -1,22 +1,24 @@
 # Online Store Session Explorer
 
-A leakage-safe machine learning web application (**FastAPI** backend + **React / TypeScript** editorial frontend) that estimates e-commerce purchase likelihood mid-session, explains individual predictions, audits feature availability, and explores held-out evaluation and misclassified sessions.
+I built this project to predict whether an e-commerce visitor is going to buy something *while they are still browsing*, without accidentally cheating with post-checkout Google Analytics numbers. It pairs a **FastAPI** backend with a **React + TypeScript** UI so you can score live sessions, inspect why the model leaned one way or the other, audit which features are actually safe at prediction time, and dig through held-out evaluation and misclassified sessions.
 
----
+## Why zero-leakage matters here
 
-## Zero-Leakage Contract & Model Overview
+If you grab the UCI Online Shoppers Intention dataset and train a quick classifier on every column, you'll get a flashy ROC-AUC around `0.94`, mostly because `PageValues` already reflects checkout-funnel value calculated *after* the session is effectively decided, and `BounceRates` / `ExitRates` are historical site-level Google Analytics aggregates rather than clean live session inputs.
 
-- **Model & Regime**: `Calibrated_LGBM_CatBoost_Duo` under `Tier_2a_Zero_Leakage_Live_Mid_Session` at operating threshold **`0.22`**.
-- **Dataset Split**: `12,330` raw sessions → `125` exact duplicates removed → `12,205` clean sessions (`7,811` train / `1,953` validation / `2,441` held-out test, `random_state=42`).
-- **Allowed Live Inputs (14)**:
-  - *Live mid-session clickstream*: `Administrative`, `Administrative_Duration`, `Informational`, `Informational_Duration`, `ProductRelated`, `ProductRelated_Duration`
-  - *Session-start context*: `SpecialDay`, `Month` (`Feb`, `Mar`, `May`, `June`, `Jul`, `Aug`, `Sep`, `Oct`, `Nov`, `Dec`), `OperatingSystems` (`1..8`), `Browser` (`1..13`), `Region` (`1..9`), `TrafficType` (`1..20`), `VisitorType` (`Returning_Visitor`, `New_Visitor`, `Other`), `Weekend` (`bool`)
-- **Strictly Excluded Variables (HTTP `422` if sent to `POST /api/score`)**:
-  - `PageValues` — post-hoc Google Analytics checkout-funnel value proxy (direct target leakage)
-  - `BounceRates`, `ExitRates` — historical site-level Google Analytics aggregates (not live form inputs; `ExitRates` leaks unlogged transitions)
-  - `Revenue` — binary purchase target label
+So I locked down the pipeline (`Tier_2a_Zero_Leakage_Live_Mid_Session`) to only use the 14 fields you can genuinely observe at session start or mid-session:
 
-### Held-Out Test Performance (`n = 2,441`, threshold = `0.22`)
+- **Live mid-session clickstream:** `Administrative`, `Administrative_Duration`, `Informational`, `Informational_Duration`, `ProductRelated`, `ProductRelated_Duration`
+- **Session-start context:** `SpecialDay`, `Month` (`Feb`, `Mar`, `May`, `June`, `Jul`, `Aug`, `Sep`, `Oct`, `Nov`, `Dec`), `OperatingSystems` (`1..8`), `Browser` (`1..13`), `Region` (`1..9`), `TrafficType` (`1..20`), `VisitorType` (`Returning_Visitor`, `New_Visitor`, `Other`), `Weekend` (`bool`)
+
+Anything leaky or post-hoc is explicitly blocked by Pydantic with HTTP `422` if someone sends it to `POST /api/score`:
+- `PageValues` (post-hoc GA checkout-funnel proxy / direct target leakage)
+- `BounceRates`, `ExitRates` (historical site-level GA aggregates; `ExitRates` also leaks unlogged exit transitions)
+- `Revenue` (the binary target label)
+
+### Model & held-out numbers (`n = 2,441`, threshold = `0.22`)
+
+I went with `Calibrated_LGBM_CatBoost_Duo` (LightGBM + CatBoost blended in log-odds space and calibrated) after deduplicating the raw `12,330` rows down to `12,205` clean sessions (`125` exact duplicates dropped) and splitting `7,811` train / `1,953` validation / `2,441` held-out test (`random_state=42`).
 
 | Metric | Value |
 | :--- | :--- |
@@ -28,47 +30,48 @@ A leakage-safe machine learning web application (**FastAPI** backend + **React /
 | 10-bin ECE | `0.0125` |
 | Confusion Matrix | `TN = 1,659` · `FP = 400` · `FN = 164` · `TP = 218` |
 
----
-
-## Project Structure
+## Repo layout
 
 ```text
 backend/
   api/
-    main.py            # FastAPI app, lifespan artifact loader, CORS, optional static dist hosting
-    schemas.py         # Strict Pydantic v2 schemas (forbids leakage & coerced primitives)
-    service.py         # Scoring, 14-feature perturbation explanations, holdout analytics
-  artifacts/           # Serialized pipeline, metrics, reproducibility, misclassified, predictions
-  ml/                  # Feature transformer, dataset splitter, pipeline, local explainer
+    main.py              # FastAPI app, lifespan artifact loader, CORS, optional static dist hosting
+    schemas.py           # Strict Pydantic v2 schemas (blocks leakage keys & coerced primitives)
+    service.py           # Scoring, 14-feature perturbation explanations, holdout analytics
+  artifacts/             # Serialized pipeline, metrics, reproducibility, misclassified, predictions
+  ml/                    # Feature transformer, dataset splitter, pipeline, local explainer
   tests/
-    test_ml.py         # ML reproducibility, zero-leakage, latency & artifact checks
-    test_api.py        # FastAPI endpoint & strict 422 validation acceptance tests
+    test_ml.py           # Reproducibility, zero-leakage, latency & artifact checks
+    test_api.py          # FastAPI endpoint & strict 422 guardrail tests
+  requirements.txt       # Full local dev, notebook, and test dependencies
+  requirements.prod.txt  # Lean runtime dependencies for Docker deployment
 frontend/
   src/
-    api/               # Typed fetch client
-    components/        # Editorial UI primitives & SVG data visualizations
-    styles/            # Design tokens & global editorial stylesheet
-    types/             # TypeScript API contracts
-    views/             # 5 interactive application views
+    api/                 # Typed fetch client (supports relative dev proxy or VITE_API_BASE_URL)
+    components/          # UI primitives & custom SVG charts
+    styles/              # Design tokens & global stylesheet
+    types/               # TypeScript API contracts
+    views/               # 5 interactive app views
   e2e/
-    app.spec.ts        # Playwright end-to-end suite across all 5 views
-  playwright.config.ts # Dual webServer (FastAPI + Vite) Playwright config
+    app.spec.ts          # Playwright E2E suite across all 5 views
+  playwright.config.ts   # Dual webServer (FastAPI + Vite) Playwright config
+notebooks/
+  online_shoppers_audit_and_modeling.ipynb
+Dockerfile               # Container image for hosting the FastAPI ML backend
 ```
 
----
-
-## Local Setup & Running
+## Running it locally
 
 ### 1. Backend (FastAPI)
 
-Install dependencies into `.venv` (using `uv`) and start the API server from the repository root:
+Install dependencies into `.venv` and boot the API from the repo root:
 
 ```powershell
 uv pip install --python .venv/Scripts/python.exe -r backend/requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn backend.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-> On startup, FastAPI's `lifespan` loads `backend/artifacts/model_pipeline.joblib` and all JSON artifacts once (~7 seconds) into `app.state`.
+FastAPI's `lifespan` loads `backend/artifacts/model_pipeline.joblib` and the JSON artifacts once at startup (~7 seconds) into `app.state`.
 
 ### 2. Frontend (Vite + React + TypeScript)
 
@@ -78,22 +81,24 @@ npm install
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Open `http://127.0.0.1:5173`. Vite proxies `/api/*` requests to `http://127.0.0.1:8000`.
+Open `http://127.0.0.1:5173`. Vite proxies `/api/*` and `/health` requests straight to `http://127.0.0.1:8000`.
 
-### Production Build (Optional Single-Origin Serving)
+### Single-origin production build (optional)
 
 ```powershell
 cd frontend
 npm run build
 ```
 
-When `frontend/dist/index.html` exists, the FastAPI server automatically serves the built static frontend at `http://127.0.0.1:8000/`.
+When `frontend/dist/index.html` is present, FastAPI serves the static build directly at `http://127.0.0.1:8000/`.
 
----
+## Deployment setup (Vercel + Docker backend)
 
-## Verification & Test Suites
+Because the serialized ensemble uses CatBoost + LightGBM + scikit-learn (which easily blows past serverless function bundle limits), I split deployment:
+- **Frontend on Vercel:** Set `VITE_API_BASE_URL` in Vercel environment variables to the live backend URL (no trailing slash). Leave it unset locally so the Vite proxy keeps working.
+- **Backend via Docker (e.g. Hugging Face Spaces):** Uses the root `Dockerfile` + `backend/requirements.prod.txt` on port `7860` (configurable via `PORT`). Configure `CORS_ORIGINS` if you use a custom domain; `*.vercel.app` origins are allowed by default via `CORS_ORIGIN_REGEX`.
 
-Run from the repository root (or `frontend/` for frontend checks):
+## Running the test suites
 
 ```powershell
 # 1. Backend ML & API tests
@@ -109,13 +114,11 @@ npx playwright install chromium
 npx playwright test
 ```
 
----
+## API endpoints
 
-## API Endpoints
-
-| Method & Path | Purpose |
+| Method & Path | What it does |
 | :--- | :--- |
-| `GET /health` | Service health, selected model metadata, operating threshold (`0.22`), holdout count |
+| `GET /health` | Health check, selected model metadata, operating threshold (`0.22`), holdout count |
 | `POST /api/score` | Scores strictly 14 mid-session inputs; returns probability, decision, top 3 + all 14 drivers, and counterfactual hint |
 | `GET /api/sessions/samples` | Returns 6 deterministic representative held-out sessions (`TP`, `Borderline`, `TN`, `FP`, `FN`, `Seasonal`) |
 | `GET /api/sessions/{session_id}` | Returns sanitized 14-feature held-out session detail (`404` if unknown) |

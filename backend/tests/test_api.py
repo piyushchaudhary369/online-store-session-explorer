@@ -1,8 +1,8 @@
 """
-Black-box acceptance and validation tests for the FastAPI backend (`backend/api`).
+Acceptance and validation tests for the FastAPI backend (`backend/api`).
 
 Why this test module exists:
-- It verifies every HTTP contract in `SPEC.md` Section 4 using FastAPI's in-process
+- It verifies every public HTTP endpoint and response shape using FastAPI's in-process
   `TestClient`, without modifying ML training code or serialized artifacts.
 - It enforces the zero-leakage guardrail: the scoring endpoint must accept ONLY
   the 14 mid-session / session-start inputs (`PRODUCTION_INPUT_COLUMNS`) and must

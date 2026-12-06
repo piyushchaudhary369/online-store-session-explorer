@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { fetchHealth } from "./api/client";
+import { fetchHealth, HAS_REMOTE_API } from "./api/client";
 import type { HealthResponse, SessionFeaturesInput } from "./types/api";
 import {
   LiveScorerView,
@@ -45,7 +45,9 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const loadHealth = async (attempt: number) => {
       try {
         const res = await fetchHealth();
         if (!cancelled) {
@@ -53,11 +55,23 @@ export const App: React.FC = () => {
           setHealthError(false);
         }
       } catch {
-        if (!cancelled) setHealthError(true);
+        if (cancelled) return;
+        if (HAS_REMOTE_API && attempt < 2) {
+          retryTimer = setTimeout(() => {
+            void loadHealth(attempt + 1);
+          }, 3000);
+          return;
+        }
+        setHealthError(true);
       }
-    })();
+    };
+
+    void loadHealth(0);
     return () => {
       cancelled = true;
+      if (retryTimer !== undefined) {
+        clearTimeout(retryTimer);
+      }
     };
   }, []);
 
@@ -102,7 +116,9 @@ export const App: React.FC = () => {
                   {health
                     ? `API Online · Threshold ${health.threshold.toFixed(2)} · ${health.holdout_count.toLocaleString()} Test Sessions`
                     : healthError
-                      ? "API Unreachable (port 8000)"
+                      ? HAS_REMOTE_API
+                        ? "API Offline / Waking Up"
+                        : "API Unreachable (port 8000)"
                       : "Connecting to API…"}
                 </span>
               </div>
