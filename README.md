@@ -1,6 +1,6 @@
 # Online Store Session Explorer
 
-I built this project to predict whether an e-commerce visitor is going to buy something *while they are still browsing*, without accidentally cheating with post-checkout Google Analytics numbers. It pairs a **FastAPI** backend with a **React + TypeScript** UI so you can score live sessions, inspect why the model leaned one way or the other, audit which features are actually safe at prediction time, and dig through held-out evaluation and misclassified sessions.
+I built this project to predict whether an online shopper is going to buy something *while they are still browsing*, without accidentally cheating with post-checkout Google Analytics numbers. It pairs a **FastAPI** backend with a **React + TypeScript** UI so you can score live sessions, inspect why the model leaned one way or the other, audit which features are actually safe at prediction time, and dig through held-out evaluation and misclassified sessions.
 
 ## Why zero-leakage matters here
 
@@ -30,78 +30,111 @@ I went with `Calibrated_LGBM_CatBoost_Duo` (LightGBM + CatBoost blended in log-o
 | 10-bin ECE | `0.0125` |
 | Confusion Matrix | `TN = 1,659` · `FP = 400` · `FN = 164` · `TP = 218` |
 
-## Repo layout
+## Quickstart for reviewers (run locally)
 
-```text
-backend/
-  api/
-    main.py              # FastAPI app, lifespan artifact loader, CORS, optional static dist hosting
-    schemas.py           # Strict Pydantic v2 schemas (blocks leakage keys & coerced primitives)
-    service.py           # Scoring, 14-feature perturbation explanations, holdout analytics
-  artifacts/             # Serialized pipeline, metrics, reproducibility, misclassified, predictions
-  ml/                    # Feature transformer, dataset splitter, pipeline, local explainer
-  tests/
-    test_ml.py           # Reproducibility, zero-leakage, latency & artifact checks
-    test_api.py          # FastAPI endpoint & strict 422 guardrail tests
-  requirements.txt       # Full local dev, notebook, and test dependencies
-  requirements.prod.txt  # Lean runtime dependencies for Docker deployment
-frontend/
-  src/
-    api/                 # Typed fetch client (supports relative dev proxy or VITE_API_BASE_URL)
-    components/          # UI primitives & custom SVG charts
-    styles/              # Design tokens & global stylesheet
-    types/               # TypeScript API contracts
-    views/               # 5 interactive app views
-  e2e/
-    app.spec.ts          # Playwright E2E suite across all 5 views
-  playwright.config.ts   # Dual webServer (FastAPI + Vite) Playwright config
-notebooks/
-  online_shoppers_audit_and_modeling.ipynb
-Dockerfile               # Container image for hosting the FastAPI ML backend
-```
+Make sure you have **Python 3.12+** and **Node.js 18+** (`npm`) installed, then clone the repo and open two terminals from the repository root (`online-store-session-explorer/`).
 
-## Running it locally
+### 1. Start the FastAPI backend (`http://127.0.0.1:8000`)
 
-### 1. Backend (FastAPI)
-
-Install dependencies into `.venv` and boot the API from the repo root:
+**Windows (PowerShell):**
 
 ```powershell
-uv pip install --python .venv/Scripts/python.exe -r backend/requirements.txt
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn backend.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-FastAPI's `lifespan` loads `backend/artifacts/model_pipeline.joblib` and the JSON artifacts once at startup (~7 seconds) into `app.state`.
+**macOS / Linux:**
 
-### 2. Frontend (Vite + React + TypeScript)
+```bash
+python3 -m venv .venv
+./.venv/bin/python -m pip install -r backend/requirements.txt
+./.venv/bin/python -m uvicorn backend.api.main:app --host 127.0.0.1 --port 8000
+```
 
-```powershell
+*(If you use `uv`, you can swap `pip install` for `uv pip install --python ... -r backend/requirements.txt`.)*
+
+On startup, FastAPI's `lifespan` loads `backend/artifacts/model_pipeline.joblib` and the JSON artifacts once (~7 seconds) into `app.state`. Wait until you see `Uvicorn running on http://127.0.0.1:8000` (you can check `http://127.0.0.1:8000/health` or API docs at `http://127.0.0.1:8000/docs`).
+
+### 2. Start the React frontend (`http://127.0.0.1:5173`)
+
+In a second terminal:
+
+```bash
 cd frontend
 npm install
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Open `http://127.0.0.1:5173`. Vite proxies `/api/*` and `/health` requests straight to `http://127.0.0.1:8000`.
+Open **`http://127.0.0.1:5173`** in your browser. Vite automatically proxies `/api/*` and `/health` requests to `http://127.0.0.1:8000`, and the top-right status pill will switch to **API Online · Threshold 0.22 · 2,441 Test Sessions**.
 
-### Single-origin production build (optional)
+### Optional: single-origin production mode (`http://127.0.0.1:8000`)
 
-```powershell
+If you prefer running everything on a single port (`8000`) without the Vite dev server:
+
+```bash
 cd frontend
+npm install
 npm run build
+cd ..
 ```
 
-When `frontend/dist/index.html` is present, FastAPI serves the static build directly at `http://127.0.0.1:8000/`.
+Restart the `uvicorn` command above; whenever `frontend/dist/index.html` exists, FastAPI automatically serves the compiled web app directly at **`http://127.0.0.1:8000/`**.
 
-## Deployment setup (Vercel + Docker backend)
+## How to analyze the webapp (5-tab walkthrough)
 
-Because the serialized ensemble uses CatBoost + LightGBM + scikit-learn (which easily blows past serverless function bundle limits), I split deployment:
-- **Frontend on Vercel:** Set `VITE_API_BASE_URL` in Vercel environment variables to the live backend URL (no trailing slash). Leave it unset locally so the Vite proxy keeps working.
-- **Backend via Docker (e.g. Hugging Face Spaces):** Uses the root `Dockerfile` + `backend/requirements.prod.txt` on port `7860` (configurable via `PORT`). Configure `CORS_ORIGINS` if you use a custom domain; `*.vercel.app` origins are allowed by default via `CORS_ORIGIN_REGEX`.
+Once the app is open, here's the quickest way to inspect every part of the system:
+
+1. **01 · Live Scorer**
+   - Click any of the **6 held-out sample cards** at the top (`Buyer`, `Near Cutoff`, `Quick Exit`, `False Alarm`, `Missed Buyer`, `Holiday`) to see real sessions scored live with top 6 perturbation drivers and a counterfactual "What-If" tweak button.
+   - Use **Simulate Journey** to click storefront actions (`+ Browse Product Page`, `+ Compare Multiple Products`, visitor/month toggles) and watch the purchase gauge update in real time.
+   - Switch to **Custom Form** for exact sliders/inputs, or open **Import JSON** and click **Test Leaky Payload (+ PageValues)** to verify that the API blocks leaky post-checkout fields live with HTTP `422`.
+   - Click **Model Provenance** in the top bar anytime to inspect the active ensemble, feature regime, and cutoff (`0.22`).
+2. **02 · Input Guardrails**
+   - Reviews the full **18-column lifecycle timeline**: 8 session-start headers/calendar fields + 6 live browsing counters allowed vs 4 post-session/aggregate columns (`PageValues`, `BounceRates`, `ExitRates`, `Revenue`) blocked at the schema boundary.
+   - Compare the 4-tier leakage chart showing how `Tier_0_Leaky` (`0.9380` ROC-AUC) drops to an honest `0.7775` under `Tier_2a_Production`.
+3. **03 · Misclassified**
+   - Filter between **False Positives (FP)** and **False Negatives (FN)** from the held-out split, inspect behavioral archetypes (e.g., *Window Shopper*, *Fast Returning Buyer*), and click **Inspect in Live Scorer** on any row to replay it on Tab 01.
+4. **04 · Evaluation Metrics**
+   - Audits the untouched `2,441`-session test split (`Precision 35.28%`, `Recall 57.07%`, `ROC-AUC 0.7775`, `PR-AUC 0.3623`, `10-bin ECE 0.0125`), the 7-model 5-fold CV & validation comparison table, and the **Technical Reproducibility Receipt** (dataset SHA-256, deduplication counts, split sizes, and seed `42`).
+5. **05 · Holdout Explorer**
+   - Drag the **Operating Decision Cutoff** slider (`0.05` to `0.80`) to explore live Precision/Recall/F1 trade-offs, click cells in the interactive 2x2 confusion matrix, inspect the 10-bin calibration diagram & 20-bin score histogram, and search/paginate all `2,441` held-out test predictions.
+
+## Repo layout
+
+```text
+backend/
+  api/
+    main.py            # FastAPI app, lifespan artifact loader, CORS, optional static dist hosting
+    schemas.py         # Strict Pydantic v2 schemas (blocks leakage keys & coerced primitives)
+    service.py         # Scoring, 14-feature perturbation explanations, holdout analytics
+  artifacts/           # Serialized pipeline, metrics, reproducibility, misclassified, predictions
+  ml/                  # Feature transformer, dataset splitter, pipeline, local explainer
+  tests/
+    test_ml.py         # Reproducibility, zero-leakage, latency & artifact checks
+    test_api.py        # FastAPI endpoint & strict 422 guardrail tests
+  requirements.txt     # Backend ML, API, notebook, and test dependencies
+frontend/
+  src/
+    api/               # Typed fetch client
+    components/        # UI primitives & custom SVG charts
+    styles/            # Design tokens & global stylesheet
+    types/             # TypeScript API contracts
+    views/             # 5 interactive app views
+  e2e/
+    app.spec.ts        # Playwright end-to-end suite across all 5 views
+  playwright.config.ts # Dual webServer (FastAPI + Vite) Playwright config
+notebooks/
+  online_shoppers_audit_and_modeling.ipynb
+online_shoppers_intention.csv
+```
 
 ## Running the test suites
 
+From the repository root (substitute `./.venv/bin/python` on macOS/Linux):
+
 ```powershell
-# 1. Backend ML & API tests
+# 1. Backend ML & API tests (60 tests)
 .\.venv\Scripts\python.exe -m pytest backend/tests/ -v
 
 # 2. Frontend TypeScript check & production build
@@ -109,7 +142,7 @@ cd frontend
 npx tsc --noEmit
 npm run build
 
-# 3. Playwright E2E browser suite (install Chromium once if needed)
+# 3. Playwright E2E browser suite across all 5 views (install Chromium once if needed)
 npx playwright install chromium
 npx playwright test
 ```
