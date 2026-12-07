@@ -1,40 +1,119 @@
 # Online Store Session Explorer
 
-I built this project to predict whether an online shopper is going to buy something *while they are still browsing*, without accidentally cheating with post-checkout Google Analytics numbers. It pairs a **FastAPI** backend with a **React + TypeScript** UI so you can score live sessions, inspect why the model leaned one way or the other, audit which features are actually safe at prediction time, and dig through held-out evaluation and misclassified sessions.
+> **Zero-leakage mid-session purchase intent scoring & editorial analytics workbench.**  
+> Predicts whether an online shopper will convert *while they are still browsing*—without cheating with post-checkout Google Analytics numbers—pairing a calibrated **LightGBM + CatBoost** pipeline, strict **Pydantic v2** schema guardrails, sub-10 ms counterfactual explanations, and a **5-tab React + TypeScript** warm-paper analytical workbench.
 
-## Why zero-leakage matters here
+- **Deep Dive:** [Engineering Brief (`docs/ENGINEERING_BRIEF.md`)](docs/ENGINEERING_BRIEF.md) — design trade-offs, causal leakage proofs, 5 Mermaid flowcharts, and KaTeX mathematical derivations
+- **Reproducible Audit:** [Modeling & Audit Notebook (`notebooks/online_shoppers_audit_and_modeling.ipynb`)](notebooks/online_shoppers_audit_and_modeling.ipynb)
 
-If you grab the UCI Online Shoppers Intention dataset and train a quick classifier on every column, you'll get a flashy ROC-AUC around `0.94`, mostly because `PageValues` already reflects checkout-funnel value calculated *after* the session is effectively decided, and `BounceRates` / `ExitRates` are historical site-level Google Analytics aggregates rather than clean live session inputs.
+---
 
-So I locked down the pipeline (`Tier_2a_Zero_Leakage_Live_Mid_Session`) to only use the 14 fields you can genuinely observe at session start or mid-session:
+## Why Zero-Leakage Matters Here
 
-- **Live mid-session clickstream:** `Administrative`, `Administrative_Duration`, `Informational`, `Informational_Duration`, `ProductRelated`, `ProductRelated_Duration`
-- **Session-start context:** `SpecialDay`, `Month` (`Feb`, `Mar`, `May`, `June`, `Jul`, `Aug`, `Sep`, `Oct`, `Nov`, `Dec`), `OperatingSystems` (`1..8`), `Browser` (`1..13`), `Region` (`1..9`), `TrafficType` (`1..20`), `VisitorType` (`Returning_Visitor`, `New_Visitor`, `Other`), `Weekend` (`bool`)
+On the UCI Online Shoppers Intention dataset (`12,330` rows; Sakar & Kastro, 2018), naive notebooks routinely report `0.94` ROC-AUC by feeding `PageValues` into a classifier. In Google Analytics, `PageValues` is computed **after** checkout goals complete (`PageValues = 0` converts at `3.91%` vs `PageValues > 0` at `56.34%`), while `BounceRates` and `ExitRates` are historical site-level aggregates (`ExitRates` correlates `r = 0.7927` with `1 / TotalPages` and leaks single-page exit realization).
 
-Anything leaky or post-hoc is explicitly blocked by Pydantic with HTTP `422` if someone sends it to `POST /api/score`:
-- `PageValues` (post-hoc GA checkout-funnel proxy / direct target leakage)
-- `BounceRates`, `ExitRates` (historical site-level GA aggregates; `ExitRates` also leaks unlogged exit transitions)
-- `Revenue` (the binary target label)
+```text
+Holdout ROC-AUC across 4 Feature Tiers (LGBM + CatBoost Duo, n = 2,441):
 
-### Model & held-out numbers (`n = 2,441`, threshold = `0.22`)
+Tier_0_Leaky      (17 cols, +PageValues)       [█████████████████████████████] 0.9380  (Post-checkout mirage)
+Tier_1_Server_GA  (16 cols, +Bounce/ExitRates) [███████████████████████      ] 0.7977  (Historical GA leak)
+Tier_2a_Prod      (14 cols, Zero-Leakage Live) [██████████████████████       ] 0.7775  (SELECTED PRODUCTION)
+Tier_2b_Minimal   (10 cols, No HTTP Headers)   [█████████████████████        ] 0.7636
+```
 
-I went with `Calibrated_LGBM_CatBoost_Duo` (LightGBM + CatBoost blended in log-odds space and calibrated) after deduplicating the raw `12,330` rows down to `12,205` clean sessions (`125` exact duplicates dropped) and splitting `7,811` train / `1,953` validation / `2,441` held-out test (`random_state=42`).
+### Causal Session Boundary (`Tier_2a_Zero_Leakage_Live_Mid_Session`)
 
-| Metric | Value |
-| :--- | :--- |
-| ROC-AUC | `0.7775` |
-| PR-AUC | `0.3623` |
-| Precision | `35.28%` (`0.3528`) |
-| Recall | `57.07%` (`0.5707`) |
-| F1 Score | `0.4360` |
-| 10-bin ECE | `0.0125` |
-| Confusion Matrix | `TN = 1,659` · `FP = 400` · `FN = 164` · `TP = 218` |
+```mermaid
+flowchart LR
+    subgraph Entry["T0: Session Entry (8 Inputs)"]
+        E["SpecialDay, Month, VisitorType, Weekend\nOperatingSystems, Browser, Region, TrafficType"]
+    end
 
-## Quickstart for reviewers (run locally)
+    subgraph Live["T1: Live Mid-Session (6 Inputs)"]
+        L["Administrative + Duration\nInformational + Duration\nProductRelated + Duration"]
+    end
+
+    subgraph Gate["Pydantic v2 Firewall"]
+        G["POST /api/score\n14 Tier-2a Inputs Only\nextra='forbid' · allow_inf_nan=False"]
+    end
+
+    subgraph Blocked["Blocked Post-Hoc & Aggregates (4 Columns)"]
+        B["PageValues · BounceRates · ExitRates · Revenue"]
+    end
+
+    Entry --> Live --> Gate
+    Blocked -.->|"Rejected with HTTP 422"| Gate
+```
+
+---
+
+## System Architecture & Request Flow
+
+```mermaid
+flowchart LR
+    subgraph Browser["Frontend: 5-Tab Broadsheet (React 18 + Vite)"]
+        UI["01 Live Scorer · 02 Input Guardrails\n03 Misclassified · 04 Evaluation · 05 Holdout"]
+    end
+
+    subgraph FastAPI["Backend: FastAPI (lifespan cached)"]
+        SCH["schemas.py\nStrictTypes + 422 Handler"]
+        SVC["service.py\nExplorerService"]
+        MOD["model_pipeline.joblib\nDomainFE (135 cols) -> LGBM + CatBoost -> Platt"]
+        ART["5 JSON Artifacts\nmetrics, holdout, misclassified, summary, repro"]
+    end
+
+    UI -->|"POST /api/score"| SCH
+    SCH -->|"HTTP 422 on leak / NaN"| UI
+    SCH -->|"Validated 14 inputs"| SVC
+    UI -->|"GET /api/* & /health"| SVC
+    SVC --> MOD
+    SVC --> ART
+```
+
+### Sub-10 ms Live Scoring & Counterfactual Pipeline
+
+```mermaid
+sequenceDiagram
+    participant UI as Browser (Tab 01)
+    participant API as Pydantic v2 (schemas.py)
+    participant EXP as explain_session()
+    participant ML as SessionPurchasePipeline
+
+    UI->>API: POST /api/score (JSON payload)
+    alt Leaky key (PageValues / ExitRates), NaN, or wrong type
+        API-->>UI: HTTP 422 Unprocessable Entity
+    else Valid 14 Tier-2a inputs
+        API->>EXP: 1-row sanitized DataFrame
+        Note over EXP: Packs 1 batch: [0] original +<br/>[1..14] baseline perturbations + counterfactual grid
+        EXP->>ML: Single batched predict_proba()
+        ML-->>EXP: Calibrated probabilities in 1 pass
+        EXP-->>UI: ScoreResponse (median 9.21 ms / p95 9.92 ms)
+    end
+```
+
+---
+
+## Model & Held-Out Benchmark (`n = 2,441`, Threshold = `0.22`)
+
+Raw data (`12,330` rows) was deduplicated **before** partitioning (`125` exact duplicates dropped → `12,205` clean sessions; stratified `7,811` Train / `1,953` Validation / `2,441` untouched Holdout, `random_state=42`). SMOTE was intentionally avoided to preserve the true `15.65%` purchase base rate.
+
+| Metric | Value | Notes |
+|---|---|---|
+| Selected Model | `Calibrated_LGBM_CatBoost_Duo` | 50/50 logit blend + 5-fold OOF Platt calibrator |
+| Engineered Features | `135` signals (from `14` raw inputs) | ~45s Gaussian dwell kernel, CoDa ALR/entropy, OOF M-estimate ($m=25$) |
+| Holdout ROC-AUC | **`0.7775`** | Verified once on untouched `n = 2,441` holdout |
+| Holdout PR-AUC | **`0.3623`** | `2.31x` lift over `15.65%` buyer base rate |
+| Precision / Recall / F1 | **`35.28%` / `57.07%` / `0.4360`** | Specificity `80.57%` (`TP=218 · FP=400 · FN=164 · TN=1,659`) |
+| 10-bin ECE / Brier Score | **`0.0125` / `0.1149`** | LogLoss `0.3658` |
+| Explanation Latency | **`9.21 ms` median / `9.92 ms` p95** | Top drivers + minimal single-feature counterfactual hint |
+
+---
+
+## Quickstart for Reviewers (Run Locally)
 
 Make sure you have **Python 3.12+** and **Node.js 18+** (`npm`) installed, then clone the repo and open two terminals from the repository root (`online-store-session-explorer/`).
 
-### 1. Start the FastAPI backend (`http://127.0.0.1:8000`)
+### 1. Start the FastAPI Backend (`http://127.0.0.1:8000`)
 
 **Windows (PowerShell):**
 
@@ -54,9 +133,9 @@ python3 -m venv .venv
 
 *(If you use `uv`, you can swap `pip install` for `uv pip install --python ... -r backend/requirements.txt`.)*
 
-On startup, FastAPI's `lifespan` loads `backend/artifacts/model_pipeline.joblib` and the JSON artifacts once (~7 seconds) into `app.state`. Wait until you see `Uvicorn running on http://127.0.0.1:8000` (you can check `http://127.0.0.1:8000/health` or API docs at `http://127.0.0.1:8000/docs`).
+On startup, FastAPI's `lifespan` loads `backend/artifacts/model_pipeline.joblib` and the JSON evaluation artifacts once (~7 seconds) into `app.state.service`. Wait until you see `Uvicorn running on http://127.0.0.1:8000` (health check at `http://127.0.0.1:8000/health`, interactive Swagger docs at `http://127.0.0.1:8000/docs`).
 
-### 2. Start the React frontend (`http://127.0.0.1:5173`)
+### 2. Start the React Frontend (`http://127.0.0.1:5173`)
 
 In a second terminal:
 
@@ -66,11 +145,11 @@ npm install
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Open **`http://127.0.0.1:5173`** in your browser. Vite automatically proxies `/api/*` and `/health` requests to `http://127.0.0.1:8000`, and the top-right status pill will switch to **API Online · Threshold 0.22 · 2,441 Test Sessions**.
+Open **`http://127.0.0.1:5173`** in your browser. Vite automatically proxies `/api/*` and `/health` requests to `http://127.0.0.1:8000`, and the top-right status pill switches to **API Online · Threshold 0.22 · 2,441 Test Sessions**.
 
-### Optional: single-origin production mode (`http://127.0.0.1:8000`)
+### Optional: Single-Origin Production Mode (`http://127.0.0.1:8000`)
 
-If you prefer running everything on a single port (`8000`) without the Vite dev server:
+If you prefer running everything on one port (`8000`) without the Vite dev server:
 
 ```bash
 cd frontend
@@ -79,57 +158,72 @@ npm run build
 cd ..
 ```
 
-Restart the `uvicorn` command above; whenever `frontend/dist/index.html` exists, FastAPI automatically serves the compiled web app directly at **`http://127.0.0.1:8000/`**.
+Restart the `uvicorn` command above; whenever `frontend/dist/index.html` exists, FastAPI serves the compiled React app directly at **`http://127.0.0.1:8000/`**.
 
-## How to analyze the webapp (5-tab walkthrough)
+---
 
-Once the app is open, here's the quickest way to inspect every part of the system:
+## How to Analyze the Webapp (5-Tab Editorial Broadsheet)
 
-1. **01 · Live Scorer**
-   - Click any of the **6 held-out sample cards** at the top (`Buyer`, `Near Cutoff`, `Quick Exit`, `False Alarm`, `Missed Buyer`, `Holiday`) to see real sessions scored live with top 6 perturbation drivers and a counterfactual "What-If" tweak button.
-   - Use **Simulate Journey** to click storefront actions (`+ Browse Product Page`, `+ Compare Multiple Products`, visitor/month toggles) and watch the purchase gauge update in real time.
-   - Switch to **Custom Form** for exact sliders/inputs, or open **Import JSON** and click **Test Leaky Payload (+ PageValues)** to verify that the API blocks leaky post-checkout fields live with HTTP `422`.
-   - Click **Model Provenance** in the top bar anytime to inspect the active ensemble, feature regime, and cutoff (`0.22`).
-2. **02 · Input Guardrails**
-   - Reviews the full **18-column lifecycle timeline**: 8 session-start headers/calendar fields + 6 live browsing counters allowed vs 4 post-session/aggregate columns (`PageValues`, `BounceRates`, `ExitRates`, `Revenue`) blocked at the schema boundary.
-   - Compare the 4-tier leakage chart showing how `Tier_0_Leaky` (`0.9380` ROC-AUC) drops to an honest `0.7775` under `Tier_2a_Production`.
-3. **03 · Misclassified**
-   - Filter between **False Positives (FP)** and **False Negatives (FN)** from the held-out split, inspect behavioral archetypes (e.g., *Window Shopper*, *Fast Returning Buyer*), and click **Inspect in Live Scorer** on any row to replay it on Tab 01.
-4. **04 · Evaluation Metrics**
-   - Audits the untouched `2,441`-session test split (`Precision 35.28%`, `Recall 57.07%`, `ROC-AUC 0.7775`, `PR-AUC 0.3623`, `10-bin ECE 0.0125`), the 7-model 5-fold CV & validation comparison table, and the **Technical Reproducibility Receipt** (dataset SHA-256, deduplication counts, split sizes, and seed `42`).
-5. **05 · Holdout Explorer**
-   - Drag the **Operating Decision Cutoff** slider (`0.05` to `0.80`) to explore live Precision/Recall/F1 trade-offs, click cells in the interactive 2x2 confusion matrix, inspect the 10-bin calibration diagram & 20-bin score histogram, and search/paginate all `2,441` held-out test predictions.
+Each view uses a distinct light paper palette (`Warm Honey-Sand`, `Mineral Sage`, `Soft Lavender-Slate`, `Mist Sky Blue`, `Pale Pistachio-Cream`) with `Instrument Serif`, `Inter`, and `JetBrains Mono` typography:
 
-## Repo layout
+1. **`01 · Live Scorer`**
+   - Click any of the **6 held-out sample cards** (`Buyer`, `Near Cutoff`, `Quick Exit`, `False Alarm`, `Missed Buyer`, `Holiday`) to score real sessions live with top perturbation drivers and a counterfactual "What-If" tweak.
+   - Use **Simulate Journey** to click storefront actions (`+ Browse Product Page`, `+ Compare Multiple Products`, visitor/month toggles) and watch the purchase gauge react live.
+   - Switch to **Custom Form** for exact controls, or **Import JSON** and click **Test Leaky Payload (+ PageValues)** to verify live HTTP `422` guardrail blocking.
+   - Open **Model Provenance** in the masthead anytime to inspect the ensemble, feature regime, and cutoff (`0.22`).
+2. **`02 · Input Guardrails`**
+   - Inspects the **18-column session lifecycle timeline SVG** (`8` session-entry + `6` live browsing inputs vs `4` excluded post-session/GA variables) and the **4-tier leakage bar chart** (`0.9380 -> 0.7775`).
+3. **`03 · Misclassified`**
+   - Filter between **False Positives (`400`)** and **False Negatives (`164`)**, inspect the 50 exported extreme cases with behavioral archetypes (*Window Shopper*, *Hesitant Account Checker*, *Fast Returning Buyer*, *Express Direct Buyer*), and click **Inspect in Live Scorer** to replay any session in Tab 01.
+4. **`04 · Evaluation Metrics`**
+   - Audits the untouched `2,441`-session test split (`Precision 35.28%`, `Recall 57.07%`, `ROC-AUC 0.7775`, `PR-AUC 0.3623`, `10-bin ECE 0.0125`), the 7-model CV/Val comparison table, and the **Technical Reproducibility Receipt** (dataset SHA-256, deduplication counts, split sizes, seed `42`).
+5. **`05 · Holdout Explorer`**
+   - Drag the **Operating Decision Cutoff** slider (`0.05`–`0.80`) to recompute Precision/Recall/F1 across all `2,441` predictions, click cells in the interactive 2x2 confusion matrix, inspect the 10-bin reliability diagram & 20-bin score histogram, and search/paginate every held-out session.
+
+---
+
+## Repository Layout
 
 ```text
-backend/
-  api/
-    main.py            # FastAPI app, lifespan artifact loader, CORS, optional static dist hosting
-    schemas.py         # Strict Pydantic v2 schemas (blocks leakage keys & coerced primitives)
-    service.py         # Scoring, 14-feature perturbation explanations, holdout analytics
-  artifacts/           # Serialized pipeline, metrics, reproducibility, misclassified, predictions
-  ml/                  # Feature transformer, dataset splitter, pipeline, local explainer
-  tests/
-    test_ml.py         # Reproducibility, zero-leakage, latency & artifact checks
-    test_api.py        # FastAPI endpoint & strict 422 guardrail tests
-  requirements.txt     # Backend ML, API, notebook, and test dependencies
-frontend/
-  src/
-    api/               # Typed fetch client
-    components/        # UI primitives & custom SVG charts
-    styles/            # Design tokens & global stylesheet
-    types/             # TypeScript API contracts
-    views/             # 5 interactive app views
-  e2e/
-    app.spec.ts        # Playwright end-to-end suite across all 5 views
-  playwright.config.ts # Dual webServer (FastAPI + Vite) Playwright config
-notebooks/
-  online_shoppers_audit_and_modeling.ipynb
-online_shoppers_intention.csv
+online-store-session-explorer/
+├── README.md                          # Project overview, diagrams & reviewer quickstart
+├── online_shoppers_intention.csv      # Raw UCI dataset (12,330 sessions)
+├── docs/
+│   └── ENGINEERING_BRIEF.md           # Deep engineering brief: trade-offs, math & flowcharts
+├── notebooks/
+│   └── online_shoppers_audit_and_modeling.ipynb
+├── backend/
+│   ├── requirements.txt               # Pinned ML, API, notebook & test dependencies
+│   ├── api/
+│   │   ├── main.py                    # FastAPI app, lifespan loader, CORS & static dist host
+│   │   ├── schemas.py                 # Strict Pydantic v2 contracts (extra='forbid')
+│   │   └── service.py                 # Scoring, local explanations & holdout analytics
+│   ├── artifacts/                     # Serialized pipeline & JSON evaluation receipts
+│   ├── ml/
+│   │   ├── data.py                    # SHA-256 provenance, deduplication & stratified splits
+│   │   ├── features.py                # 135-feature DomainFeatureTransformer & leakage tiers
+│   │   ├── train.py                   # 7-model 5-fold CV, logit blend & Platt calibration
+│   │   ├── evaluate.py                # Untouched holdout export, 4-tier audit & ECE
+│   │   ├── explain.py                 # Single-batch perturbation & counterfactual search
+│   │   └── pipeline.py                # Scikit-learn compatible SessionPurchasePipeline
+│   └── tests/
+│       ├── test_ml.py                 # Reproducibility, zero-leakage & latency tests
+│       └── test_api.py                # FastAPI route & strict HTTP 422 guardrail tests
+└── frontend/
+    ├── package.json
+    ├── playwright.config.ts           # Dual webServer (FastAPI + Vite) E2E configuration
+    ├── e2e/app.spec.ts                # 7 Playwright E2E specs across all 5 views
+    └── src/
+        ├── api/client.ts              # Typed HTTP client & 422 validation parser
+        ├── components/                # UI primitives & custom SVG charts
+        ├── styles/                    # Editorial tokens (5 paper palettes) & global CSS
+        ├── types/api.ts               # TypeScript API contracts
+        └── views/                     # 5 interactive broadsheet views
 ```
 
-## Running the test suites
+---
+
+## Running the Test Suites
 
 From the repository root (substitute `./.venv/bin/python` on macOS/Linux):
 
@@ -142,21 +236,23 @@ cd frontend
 npx tsc --noEmit
 npm run build
 
-# 3. Playwright E2E browser suite across all 5 views (install Chromium once if needed)
+# 3. Playwright E2E browser suite across all 5 views (7 tests; install Chromium once if needed)
 npx playwright install chromium
 npx playwright test
 ```
 
-## API endpoints
+---
 
-| Method & Path | What it does |
-| :--- | :--- |
-| `GET /health` | Health check, selected model metadata, operating threshold (`0.22`), holdout count |
-| `POST /api/score` | Scores strictly 14 mid-session inputs; returns probability, decision, top 3 + all 14 drivers, and counterfactual hint |
-| `GET /api/sessions/samples` | Returns 6 deterministic representative held-out sessions (`TP`, `Borderline`, `TN`, `FP`, `FN`, `Seasonal`) |
+## API Endpoints
+
+| Method & Path | What It Does |
+|---|---|
+| `GET /health` | Readiness probe, selected model metadata, operating threshold (`0.22`), holdout count |
+| `POST /api/score` | Scores strictly 14 Tier-2a inputs; returns probability, decision, drivers & counterfactual hint (`422` on leakage) |
+| `GET /api/sessions/samples` | Returns 6 curated held-out sessions (`TP`, `Borderline`, `TN`, `FP`, `FN`, `Seasonal`) |
 | `GET /api/sessions/{session_id}` | Returns sanitized 14-feature held-out session detail (`404` if unknown) |
-| `GET /api/input-availability` | Full 18-attribute lifecycle audit (14 included vs 4 excluded/target) and 4-tier leakage benchmark |
-| `GET /api/metrics` | Held-out metrics, threshold curve, 7-model CV/val benchmarks, and reproducibility provenance |
-| `GET /api/misclassified` | Paginated, filterable (`FP`/`FN`), sortable inspector over exported misclassified sessions |
-| `GET /api/holdout/predictions` | Searchable, filterable explorer across all `2,441` held-out predictions with live threshold summary |
-| `GET /api/holdout/analysis` | 76-point threshold sweep (`0.05..0.80`), 10-bin calibration diagram, and 20-bin probability histogram |
+| `GET /api/input-availability` | Full 18-attribute lifecycle audit (`14` allowed vs `4` excluded) and 4-tier leakage benchmark |
+| `GET /api/metrics` | Held-out metrics, threshold curve, 7-model CV/Val benchmarks & reproducibility provenance |
+| `GET /api/misclassified` | Paginated, filterable (`FP`/`FN`), sortable inspector over 50 exported extreme errors |
+| `GET /api/holdout/predictions` | Searchable, filterable explorer across all `2,441` held-out predictions at any cutoff |
+| `GET /api/holdout/analysis` | 76-point threshold sweep (`0.05..0.80`), 10-bin calibration diagram & 20-bin histogram |
