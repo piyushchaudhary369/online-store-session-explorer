@@ -3,6 +3,7 @@
 > **Zero-leakage mid-session purchase intent scoring & editorial analytics workbench.**  
 > Predicts whether an online shopper will convert *while they are still browsing*—without cheating with post-checkout Google Analytics numbers—pairing a calibrated **LightGBM + CatBoost** pipeline, strict **Pydantic v2** schema guardrails, sub-10 ms counterfactual explanations, and a **5-tab React + TypeScript** warm-paper analytical workbench.
 
+- **Live Demo:** https://online-store-session-explorer-app.vercel.app (full-stack React + FastAPI ML app hosted on Vercel)
 - **Deep Dive:** [Engineering Brief (`docs/ENGINEERING_BRIEF.md`)](docs/ENGINEERING_BRIEF.md) — design trade-offs, causal leakage proofs, 5 Mermaid flowcharts, and KaTeX mathematical derivations
 - **Reproducible Audit:** [Modeling & Audit Notebook (`notebooks/online_shoppers_audit_and_modeling.ipynb`)](notebooks/online_shoppers_audit_and_modeling.ipynb)
 
