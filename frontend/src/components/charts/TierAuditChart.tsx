@@ -15,15 +15,8 @@ interface TierRow {
 }
 
 /**
- * Horizontal SVG bar chart comparing Holdout ROC-AUC and PR-AUC across the 4
- * feature leakage tiers for `LGBM_CatBoost_Duo`.
- *
- * Preattentive contrast (`color-encoding-for-data`):
- *   - `Tier_0_Leaky` (0.9380 ROC-AUC) highlighted in Terracotta `#C2410C` as a
- *     leakage illusion driven by post-hoc `PageValues`.
- *   - `Tier_2a_Production` (0.7775 ROC-AUC) highlighted in Cobalt `#1D4ED8` as
- *     the verified zero-leakage live mid-session model.
- *   - Other tiers stay muted neutral `#94A3B8`.
+ * Dark-Ink horizontal SVG bar chart comparing Holdout ROC-AUC and PR-AUC
+ * across the 4 feature leakage tiers for `LGBM_CatBoost_Duo`.
  */
 export const TierAuditChart: React.FC<TierAuditChartProps> = ({ tierAudit }) => {
   const orderedTiers: Array<{
@@ -86,43 +79,35 @@ export const TierAuditChart: React.FC<TierAuditChartProps> = ({ tierAudit }) => 
   const rowH = 56;
   const padTop = 28;
   const labelW = 240;
-  const valueW = 95;
+  const valueW = 100;
   const barAreaW = svgW - labelW - valueW;
-  const svgH = padTop + rows.length * rowH + 16;
+  const svgH = padTop + rows.length * rowH + 14;
 
   const colorForTone = (tone: TierRow["tone"]) =>
     tone === "terracotta"
-      ? "var(--accent-terracotta)"
+      ? "var(--dark-terracotta)"
       : tone === "cobalt"
-        ? "var(--accent-cobalt)"
-        : "var(--neutral-mark)";
+        ? "var(--dark-cobalt)"
+        : "var(--dark-slate)";
 
   return (
-    <div className="card" data-testid="tier-audit-chart">
-      <div className="card-title">
-        Holdout Leakage Audit: LGBM + CatBoost Duo Across Feature Tiers
+    <div className="card-ink" data-testid="tier-audit-chart">
+      <div className="card-ink-header">
+        <div className="card-title">
+          Holdout Leakage Audit: 4 Feature Tiers
+        </div>
+        <span className="card-ink-meta">n = 2,441 Holdout</span>
       </div>
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "16px",
-          fontSize: "13px",
-          color: "var(--ink-secondary)",
-          marginBottom: "8px",
-        }}
-      >
+
+      <div className="card-ink-legend">
         <span>
-          <strong style={{ color: "var(--accent-terracotta)" }}>■</strong>{" "}
-          Tier 0 Leaky illusion (unusable live)
+          <strong style={{ color: "var(--dark-terracotta)" }}>■</strong> Tier 0 Leaky Mirage
         </span>
         <span>
-          <strong style={{ color: "var(--accent-cobalt)" }}>■</strong> Tier 2a
-          Zero-Leakage Production
+          <strong style={{ color: "var(--dark-cobalt)" }}>■</strong> Tier 2a Production
         </span>
         <span>
-          <strong style={{ color: "var(--neutral-mark)" }}>■</strong>{" "}
-          Comparison tiers (top bar: ROC-AUC · bottom bar: PR-AUC)
+          <strong style={{ color: "var(--dark-slate)" }}>■</strong> Top: ROC-AUC · Bottom: PR-AUC
         </span>
       </div>
 
@@ -141,8 +126,8 @@ export const TierAuditChart: React.FC<TierAuditChartProps> = ({ tierAudit }) => 
                 x1={x}
                 y1={padTop - 4}
                 x2={x}
-                y2={svgH - 12}
-                stroke="var(--gridline-quiet)"
+                y2={svgH - 10}
+                stroke="var(--dark-gridline)"
               />
               <text
                 x={x}
@@ -150,7 +135,7 @@ export const TierAuditChart: React.FC<TierAuditChartProps> = ({ tierAudit }) => 
                 textAnchor="middle"
                 fontSize={11.5}
                 fontFamily="var(--font-mono)"
-                fill="var(--ink-muted)"
+                fill="var(--dark-slate)"
               >
                 {tick.toFixed(2)}
               </text>
@@ -171,20 +156,14 @@ export const TierAuditChart: React.FC<TierAuditChartProps> = ({ tierAudit }) => 
                 y1={y0 + rowH - 2}
                 x2={svgW}
                 y2={y0 + rowH - 2}
-                stroke="var(--gridline-quiet)"
+                stroke="var(--dark-gridline)"
               />
               <text
                 x={0}
                 y={y0 + 18}
                 fontSize={13}
-                fontWeight={row.tone === "neutral" ? 400 : 600}
-                fill={
-                  row.tone === "terracotta"
-                    ? "var(--accent-terracotta)"
-                    : row.tone === "cobalt"
-                      ? "var(--accent-cobalt)"
-                      : "var(--ink-primary)"
-                }
+                fontWeight={row.tone === "neutral" ? 500 : 600}
+                fill={row.tone === "neutral" ? "var(--ink-ivory)" : fill}
               >
                 {row.label}
               </text>
@@ -193,18 +172,17 @@ export const TierAuditChart: React.FC<TierAuditChartProps> = ({ tierAudit }) => 
                 y={y0 + 34}
                 fontSize={11.5}
                 fontFamily="var(--font-mono)"
-                fill="var(--ink-muted)"
+                fill="var(--dark-slate)"
               >
                 {row.annotation}
               </text>
 
-              {/* ROC-AUC bar */}
               <rect
                 x={labelW}
                 y={y0 + 8}
                 width={rocW}
                 height={13}
-                rx={2}
+                rx={3}
                 fill={fill}
               />
               <text
@@ -213,27 +191,26 @@ export const TierAuditChart: React.FC<TierAuditChartProps> = ({ tierAudit }) => 
                 fontSize={12}
                 fontFamily="var(--font-mono)"
                 fontWeight={600}
-                fill="var(--ink-primary)"
+                fill="var(--ink-ivory)"
               >
                 ROC {row.rocAuc.toFixed(4)}
               </text>
 
-              {/* PR-AUC bar (lighter opacity for secondary metric) */}
               <rect
                 x={labelW}
                 y={y0 + 26}
                 width={prW}
                 height={11}
-                rx={2}
+                rx={3}
                 fill={fill}
-                fillOpacity={0.42}
+                fillOpacity={0.45}
               />
               <text
                 x={labelW + prW + 8}
                 y={y0 + 36}
                 fontSize={11.5}
                 fontFamily="var(--font-mono)"
-                fill="var(--ink-secondary)"
+                fill="var(--ink-ivory-soft)"
               >
                 PR {row.prAuc.toFixed(4)}
               </text>

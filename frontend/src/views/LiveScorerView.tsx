@@ -16,6 +16,7 @@ import { SectionHeader } from "../components/ui/SectionHeader";
 import { Badge } from "../components/ui/Badge";
 import { DriverBarChart } from "../components/charts/DriverBarChart";
 import { PurchaseGauge } from "../components/charts/PurchaseGauge";
+import { ScoringPipelineFlowSvg } from "../components/charts/ScoringPipelineFlowSvg";
 import {
   formatDurationHuman,
   formatFeatureValueHuman,
@@ -350,9 +351,9 @@ export const LiveScorerView: React.FC<LiveScorerViewProps> = ({
   return (
     <section aria-label="Live Session Scorer">
       <SectionHeader
-        eyebrow="View 01 · Real-Time Purchase Scoring"
-        title="Live Mid-Session Purchase Scorer"
-        deck="Simulate a shopper's clicks step by step, enter custom session metrics, or test the API's zero-leakage guardrail with raw telemetry JSON."
+        eyebrow="View 01 · Live Mid-Session Scoring"
+        title="Live Purchase Scorer"
+        deck="Simulate clicks, adjust session attributes, or probe HTTP 422 leakage rejection."
       />
 
       {/* Curated Held-Out Session Strip */}
@@ -366,11 +367,11 @@ export const LiveScorerView: React.FC<LiveScorerViewProps> = ({
           marginBottom: "10px",
         }}
       >
-        <div style={{ fontSize: "14px", fontWeight: 600 }}>
-          Explore Real Held-Out Sessions
+        <div style={{ fontSize: "13.5px", fontWeight: 600 }}>
+          Held-Out Session Presets
         </div>
-        <span style={{ fontSize: "13px", color: "var(--ink-secondary)" }}>
-          Click any recorded visitor session to inspect its predicted likelihood
+        <span className="mono" style={{ fontSize: "12px", color: "var(--ink-muted)" }}>
+          6 curated test visits
         </span>
       </div>
 
@@ -522,18 +523,6 @@ export const LiveScorerView: React.FC<LiveScorerViewProps> = ({
           {/* MODE A: Interactive Storefront Clickstream Simulator */}
           {inputMode === "simulate" ? (
             <div data-testid="simulator-panel">
-              <p
-                style={{
-                  fontSize: "13px",
-                  color: "var(--ink-secondary)",
-                  marginBottom: "12px",
-                }}
-              >
-                Click storefront actions below as if a shopper is browsing live.
-                Each click updates the session and re-calculates purchase
-                likelihood immediately.
-              </p>
-
               <div className="action-chip-grid">
                 <button
                   type="button"
@@ -1126,18 +1115,6 @@ export const LiveScorerView: React.FC<LiveScorerViewProps> = ({
           {/* MODE C: Raw JSON Import & Live HTTP 422 Leakage Guardrail Tester */}
           {inputMode === "json" ? (
             <div data-testid="json-import-panel">
-              <p
-                style={{
-                  fontSize: "13px",
-                  color: "var(--ink-secondary)",
-                  marginBottom: "12px",
-                }}
-              >
-                Paste a clickstream JSON object or use the buttons below to test
-                how the API validates clean telemetry versus leaky post-checkout
-                attributes.
-              </p>
-
               <div
                 style={{
                   display: "flex",
@@ -1376,6 +1353,11 @@ export const LiveScorerView: React.FC<LiveScorerViewProps> = ({
             </>
           ) : null}
         </div>
+      </div>
+
+      {/* Dark-Ink Scoring & Counterfactual Pipeline Flowchart */}
+      <div style={{ marginTop: "22px" }}>
+        <ScoringPipelineFlowSvg threshold={scoreResult?.threshold ?? 0.22} />
       </div>
     </section>
   );

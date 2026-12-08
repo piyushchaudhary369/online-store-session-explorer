@@ -105,6 +105,66 @@ async function navigateToTab(
 }
 
 test.describe("Online Store Session Explorer E2E", () => {
+  test("Homepage Cover: atmospheric backdrop, health pill, quick-jump pills, and Cover <-> Workbench navigation", async ({
+    page,
+  }) => {
+    const telemetry = attachTelemetry(page);
+
+    const healthPromise = page.waitForResponse(
+      (res) => res.url().includes("/health") && res.request().method() === "GET",
+    );
+    await page.goto("/");
+    expect((await healthPromise).status()).toBe(200);
+
+    await expect(page.getByTestId("home-cover")).toBeVisible();
+    await expect(page.getByTestId("cover-health-pill")).toContainText("API Online");
+    await expect(page.locator("html")).toHaveAttribute("data-tab", "cover");
+
+    // Verify dual-layer WebGL + Canvas clickstream backdrop renders with real geometry
+    const webglCanvas = page.getByTestId("hero-webgl-canvas");
+    const trailCanvas = page.getByTestId("hero-trail-canvas");
+    await expect(webglCanvas).toBeVisible();
+    await expect(trailCanvas).toBeVisible();
+    const webglBox = await webglCanvas.boundingBox();
+    const trailBox = await trailCanvas.boundingBox();
+    expect(webglBox).not.toBeNull();
+    expect(trailBox).not.toBeNull();
+    expect(webglBox!.width).toBeGreaterThan(0);
+    expect(webglBox!.height).toBeGreaterThan(0);
+    expect(trailBox!.width).toBeGreaterThan(0);
+    expect(trailBox!.height).toBeGreaterThan(0);
+
+    // Exercise pointer deflection & click-pulse telemetry on empty backdrop corner
+    await page.mouse.move(120, 120);
+    await page.mouse.click(120, 120);
+
+    // Enter Live Scorer via primary liquid-glass CTA
+    const samplesPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/sessions/samples") && res.request().method() === "GET",
+    );
+    const scorePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.getByTestId("enter-workbench-btn").click();
+    expect((await samplesPromise).status()).toBe(200);
+    expect((await scorePromise).status()).toBe(200);
+
+    await expect(page.getByTestId("scoring-pipeline-flow")).toBeVisible();
+
+    // Return to Cover via Masthead link, then jump straight into Guardrails
+    await page.getByTestId("back-to-cover-btn").click();
+    await expect(page.getByTestId("home-cover")).toBeVisible();
+
+    const availPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/input-availability") && res.request().method() === "GET",
+    );
+    await page.getByTestId("cover-jump-guardrails").click();
+    expect((await availPromise).status()).toBe(200);
+    await expect(page.getByTestId("session-timeline-svg")).toBeVisible();
+
+    telemetry.assertClean();
+  });
+
   test("View 1A: Masthead provenance, presets, Shopper Journey Simulator, and Custom Form", async ({
     page,
   }) => {
@@ -116,7 +176,7 @@ test.describe("Online Store Session Explorer E2E", () => {
     const initialScorePromise = page.waitForResponse(
       (res) => res.url().includes("/api/score") && res.request().method() === "POST",
     );
-    await page.goto("/");
+    await page.goto("/?tab=scorer");
     const [samplesRes, initialScoreRes] = await Promise.all([samplesPromise, initialScorePromise]);
     expect(samplesRes.status()).toBe(200);
     expect(initialScoreRes.status()).toBe(200);
@@ -194,7 +254,7 @@ test.describe("Online Store Session Explorer E2E", () => {
     page,
   }) => {
     const telemetry = attachTelemetry(page, { allowExpected422OnScore: true });
-    await page.goto("/");
+    await page.goto("/?tab=scorer");
 
     await page.getByTestId("mode-json").click();
     await expect(page.getByTestId("json-import-panel")).toBeVisible();
@@ -226,7 +286,7 @@ test.describe("Online Store Session Explorer E2E", () => {
     page,
   }) => {
     const telemetry = attachTelemetry(page);
-    await page.goto("/");
+    await page.goto("/?tab=scorer");
 
     const availabilityPromise = page.waitForResponse(
       (res) => res.url().includes("/api/input-availability") && res.request().method() === "GET",
@@ -258,7 +318,7 @@ test.describe("Online Store Session Explorer E2E", () => {
     page,
   }) => {
     const telemetry = attachTelemetry(page);
-    await page.goto("/");
+    await page.goto("/?tab=scorer");
 
     const initMiscPromise = page.waitForResponse(
       (res) => res.url().includes("/api/misclassified") && res.request().method() === "GET",
@@ -266,6 +326,7 @@ test.describe("Online Store Session Explorer E2E", () => {
     await navigateToTab(page, "misclassified");
     expect((await initMiscPromise).status()).toBe(200);
 
+    await expect(page.getByTestId("error-taxonomy-flow")).toBeVisible();
     await expect(page.getByTestId("total-fp-kpi")).toContainText("400");
     await expect(page.getByTestId("total-fn-kpi")).toContainText("164");
 
@@ -298,7 +359,7 @@ test.describe("Online Store Session Explorer E2E", () => {
     page,
   }) => {
     const telemetry = attachTelemetry(page);
-    await page.goto("/");
+    await page.goto("/?tab=scorer");
 
     const metricsPromise = page.waitForResponse(
       (res) => res.url().includes("/api/metrics") && res.request().method() === "GET",
@@ -306,6 +367,8 @@ test.describe("Online Store Session Explorer E2E", () => {
     await navigateToTab(page, "metrics");
     expect((await metricsPromise).status()).toBe(200);
 
+    await expect(page.getByTestId("training-pipeline-flow")).toBeVisible();
+    await expect(page.getByTestId("model-benchmark-chart")).toBeVisible();
     await expect(page.getByTestId("metric-precision")).toContainText("35.28%");
     await expect(page.getByTestId("metric-recall")).toContainText("57.07%");
     await expect(page.getByTestId("metric-roc-auc")).toContainText("0.7775");
@@ -327,7 +390,7 @@ test.describe("Online Store Session Explorer E2E", () => {
     page,
   }) => {
     const telemetry = attachTelemetry(page);
-    await page.goto("/");
+    await page.goto("/?tab=scorer");
 
     const analysisPromise = page.waitForResponse(
       (res) => res.url().includes("/api/holdout/analysis") && res.request().method() === "GET",
@@ -381,28 +444,32 @@ test.describe("Online Store Session Explorer E2E", () => {
     telemetry.assertClean();
   });
 
-  test("Per-tab light paper themes apply distinct light backgrounds across all 5 tabs", async ({
+  test("Per-tab light paper themes and calibrated selection highlights apply across all 5 tabs", async ({
     page,
   }) => {
     const telemetry = attachTelemetry(page);
-    await page.goto("/");
+    await page.goto("/?tab=scorer");
 
-    const expectedBackgrounds = {
-      scorer: "rgb(239, 226, 198)",
-      guardrails: "rgb(220, 233, 223)",
-      misclassified: "rgb(228, 226, 242)",
-      metrics: "rgb(219, 230, 244)",
-      holdout: "rgb(234, 234, 215)",
+    const expectedThemes = {
+      scorer: { bg: "rgb(239, 226, 198)", selection: "#f4a966" },
+      guardrails: { bg: "rgb(220, 233, 223)", selection: "#7ce8be" },
+      misclassified: { bg: "rgb(228, 226, 242)", selection: "#a5b4fc" },
+      metrics: { bg: "rgb(219, 230, 244)", selection: "#f6b26b" },
+      holdout: { bg: "rgb(234, 234, 215)", selection: "#d5e270" },
     } as const;
 
     const shell = page.locator(".app-shell");
-    for (const [tabId, expectedRgb] of Object.entries(expectedBackgrounds)) {
+    for (const [tabId, expected] of Object.entries(expectedThemes)) {
       await navigateToTab(
         page,
-        tabId as keyof typeof expectedBackgrounds,
+        tabId as keyof typeof expectedThemes,
       );
       await expect(shell).toHaveAttribute("data-tab", tabId);
-      await expect(shell).toHaveCSS("background-color", expectedRgb);
+      await expect(shell).toHaveCSS("background-color", expected.bg);
+      const selectionVar = await shell.evaluate((el) =>
+        getComputedStyle(el).getPropertyValue("--selection-bg").trim().toLowerCase(),
+      );
+      expect(selectionVar).toBe(expected.selection);
     }
 
     telemetry.assertClean();

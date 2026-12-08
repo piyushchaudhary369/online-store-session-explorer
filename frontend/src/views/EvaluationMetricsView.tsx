@@ -5,6 +5,8 @@ import { SectionHeader } from "../components/ui/SectionHeader";
 import { MetricCard } from "../components/ui/MetricCard";
 import { Badge } from "../components/ui/Badge";
 import { ConfusionMatrixGrid } from "../components/charts/ConfusionMatrixGrid";
+import { TrainingPipelineFlowSvg } from "../components/charts/TrainingPipelineFlowSvg";
+import { ModelBenchmarkChart } from "../components/charts/ModelBenchmarkChart";
 
 /**
  * View 4: Held-Out Evaluation Metrics
@@ -48,7 +50,7 @@ export const EvaluationMetricsView: React.FC = () => {
       <SectionHeader
         eyebrow="View 04 · Canonical Benchmark & Provenance"
         title="Held-Out Evaluation & Model Selection"
-        deck="All numbers below come strictly from the untouched 2,441-session test split using 14 zero-leakage inputs at the 22% operating cutoff."
+        deck="Untouched 2,441-session holdout · 14 zero-leakage inputs · 22% operating cutoff."
       />
 
       {loading ? (
@@ -100,61 +102,67 @@ export const EvaluationMetricsView: React.FC = () => {
             />
           </div>
 
-          {/* Confusion Matrix + Runtime & Calibration Diagnostics */}
-          <div className="grid-2">
-            <ConfusionMatrixGrid counts={data.holdout.confusion_matrix} />
+          {/* Dark-Ink ML Training & Calibration Pipeline Flowchart */}
+          <TrainingPipelineFlowSvg
+            repro={data.reproducibility}
+            rocAuc={data.holdout.roc_auc}
+            ece10Bin={data.holdout.ece_10bin}
+          />
 
-            <div className="card">
-              <div className="card-title">
-                Calibration, Speed & Model Summary
-              </div>
-              <div className="table-wrap">
-                <table className="editorial-table">
-                  <tbody>
-                    <tr>
-                      <td>Selected Ensemble</td>
-                      <td className="num-right">
-                        <Badge tone="cobalt">{data.selected_model_name}</Badge>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>Feature Regime</td>
-                      <td className="num-right">{data.feature_regime}</td>
-                    </tr>
-                    <tr>
-                      <td>Operating Cutoff</td>
-                      <td className="num-right">
-                        {data.holdout.threshold.toFixed(2)} (22%)
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>Holdout Buyer Base Rate</td>
-                      <td className="num-right">
-                        {(data.holdout.positive_rate * 100).toFixed(2)}%
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>Brier Score</td>
-                      <td className="num-right">
-                        {data.holdout.brier_score.toFixed(4)}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>Log Loss</td>
-                      <td className="num-right">
-                        {data.holdout.log_loss.toFixed(4)}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>Explanation Latency</td>
-                      <td className="num-right">
-                        {data.explain_latency_ms.median.toFixed(2)} ms median /{" "}
-                        {data.explain_latency_ms.p95.toFixed(2)} ms p95
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+          {/* 7-Model Dark-Ink Shootout Graph + Confusion Matrix */}
+          <div className="grid-2">
+            <ModelBenchmarkChart
+              benchmarks={data.cv_and_val_benchmarks_tier2a}
+              selectedModelName={data.selected_model_name}
+            />
+            <ConfusionMatrixGrid counts={data.holdout.confusion_matrix} />
+          </div>
+
+          {/* Runtime & Calibration Diagnostics */}
+          <div className="card">
+            <div className="card-title">
+              Calibration, Speed & Model Summary
+            </div>
+            <div className="table-wrap">
+              <table className="editorial-table">
+                <tbody>
+                  <tr>
+                    <td>Selected Ensemble</td>
+                    <td className="num-right">
+                      <Badge tone="cobalt">{data.selected_model_name}</Badge>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Feature Regime</td>
+                    <td className="num-right">{data.feature_regime}</td>
+                  </tr>
+                  <tr>
+                    <td>Operating Cutoff</td>
+                    <td className="num-right">
+                      {data.holdout.threshold.toFixed(2)} (22%)
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Holdout Buyer Base Rate</td>
+                    <td className="num-right">
+                      {(data.holdout.positive_rate * 100).toFixed(2)}%
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Brier Score / Log Loss</td>
+                    <td className="num-right">
+                      {data.holdout.brier_score.toFixed(4)} / {data.holdout.log_loss.toFixed(4)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Explanation Latency</td>
+                    <td className="num-right">
+                      {data.explain_latency_ms.median.toFixed(2)} ms median /{" "}
+                      {data.explain_latency_ms.p95.toFixed(2)} ms p95
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -163,8 +171,7 @@ export const EvaluationMetricsView: React.FC = () => {
             <SectionHeader
               hairline
               eyebrow="Candidate Model Shootout"
-              title="7-Model Cross-Validation & Validation Comparison"
-              deck="Candidate classifiers were benchmarked on 5-fold training CV and the 1,953-session validation split before touching the 2,441-session holdout."
+              title="7-Model CV & Validation Ledger"
             />
             <div className="table-wrap">
               <table className="editorial-table" data-testid="benchmarks-table">

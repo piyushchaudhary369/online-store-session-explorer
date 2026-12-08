@@ -69,8 +69,8 @@ export const InputGuardrailsView: React.FC = () => {
     <section aria-label="Input Availability and Leakage Guardrails">
       <SectionHeader
         eyebrow="View 02 · Data Timing & Leakage Guardrails"
-        title="When Each Input Is Available (And What We Block)"
-        deck="Every attribute is audited by the exact moment it becomes known in a live store. Only signals observable before checkout enter scoring—post-hoc metrics are strictly rejected."
+        title="Input Lifecycle & Leakage Boundary"
+        deck="14 pre-checkout inputs allowed. 4 post-session/aggregate metrics blocked at HTTP 422."
       />
 
       {loading ? (
@@ -118,28 +118,40 @@ export const InputGuardrailsView: React.FC = () => {
               <div className="card-title">
                 Why 0.9380 ROC-AUC Was a Leakage Mirage
               </div>
-              <p
+              <div
                 style={{
-                  fontSize: "14.5px",
-                  color: "var(--ink-secondary)",
-                  marginBottom: "14px",
+                  display: "grid",
+                  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                  gap: "10px",
+                  marginBottom: "12px",
                 }}
               >
-                Including <span className="mono">PageValues</span> inflates
-                holdout ROC-AUC from <strong className="mono">0.7775</strong> to{" "}
-                <strong className="mono">0.9380</strong> because Google
-                Analytics computes page value retroactively from completed
-                purchases. At mid-session scoring time, that future signal does
-                not exist.
-              </p>
+                <div className="card-subtle" style={{ padding: "10px 12px" }}>
+                  <div className="metric-label">PageValues &gt; 0</div>
+                  <div className="mono" style={{ fontSize: "1.1rem", fontWeight: 600, color: "var(--accent-terracotta)" }}>
+                    56.34% buy
+                  </div>
+                  <div className="mono" style={{ fontSize: "11.5px", color: "var(--ink-muted)" }}>
+                    vs 3.91% when 0
+                  </div>
+                </div>
+                <div className="card-subtle" style={{ padding: "10px 12px" }}>
+                  <div className="metric-label">ExitRates Leak</div>
+                  <div className="mono" style={{ fontSize: "1.1rem", fontWeight: 600, color: "var(--accent-terracotta)" }}>
+                    r = 0.7927
+                  </div>
+                  <div className="mono" style={{ fontSize: "11.5px", color: "var(--ink-muted)" }}>
+                    with 1 / TotalPages
+                  </div>
+                </div>
+              </div>
 
               <div className="callout callout-terracotta" style={{ marginBottom: "14px" }}>
-                <strong>Schema Boundary Enforcement:</strong> Sending{" "}
+                <strong>Schema Boundary (HTTP 422):</strong> Sending{" "}
                 <span className="mono">PageValues</span>,{" "}
                 <span className="mono">BounceRates</span>,{" "}
                 <span className="mono">ExitRates</span>, or{" "}
-                <span className="mono">Revenue</span> to the scoring API is
-                automatically blocked with an HTTP 422 validation error.
+                <span className="mono">Revenue</span> fails validation immediately.
               </div>
 
               <details className="editorial-details">
@@ -192,8 +204,7 @@ export const InputGuardrailsView: React.FC = () => {
             <SectionHeader
               hairline
               eyebrow="Blocked at API Boundary (HTTP 422)"
-              title="Excluded Post-Session & Historical Aggregates"
-              deck="These four columns reveal purchase outcome or rely on site-wide historical averages unavailable during a live session."
+              title="Excluded Post-Session & Aggregate Columns"
             />
             <div className="table-wrap" data-testid="excluded-variables-table">
               <table className="editorial-table">

@@ -8,6 +8,7 @@ import type {
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { MetricCard } from "../components/ui/MetricCard";
 import { Badge } from "../components/ui/Badge";
+import { ErrorTaxonomyFlowSvg } from "../components/charts/ErrorTaxonomyFlowSvg";
 import {
   classifyErrorArchetype,
   formatFeatureValueHuman,
@@ -96,38 +97,47 @@ export const MisclassifiedView: React.FC<MisclassifiedViewProps> = ({
     <section aria-label="Misclassified Examples Inspector">
       <SectionHeader
         eyebrow="View 03 · Error Analysis & Behavioral Archetypes"
-        title="Where the Model Was Surprised (FP & FN Inspector)"
-        deck="Inspect the most confident holdout errors at the 22% cutoff: window shoppers who abandoned despite heavy browsing (FP) and express buyers who converted quietly (FN)."
+        title="Holdout Blind Spots (FP & FN Inspector)"
+        deck="50 extreme holdout misses @ 22% cutoff: window shoppers (FP) vs quiet direct buyers (FN)."
       />
 
       {data ? (
-        <div className="kpi-grid">
-          <MetricCard
-            label="Total False Positives"
-            value={data.total_false_positives.toLocaleString()}
-            caption="Did not buy, flagged ≥ 22%"
-            accent="terracotta"
-            testId="total-fp-kpi"
+        <>
+          <div className="kpi-grid">
+            <MetricCard
+              label="Total False Positives"
+              value={data.total_false_positives.toLocaleString()}
+              caption="Did not buy, flagged ≥ 22%"
+              accent="terracotta"
+              testId="total-fp-kpi"
+            />
+            <MetricCard
+              label="Total False Negatives"
+              value={data.total_false_negatives.toLocaleString()}
+              caption="Actual buyers missed (< 22%)"
+              accent="terracotta"
+              testId="total-fn-kpi"
+            />
+            <MetricCard
+              label="Deep-Dive Cases Exported"
+              value={data.exported_count}
+              caption="25 extreme FP + 25 extreme FN"
+              accent="cobalt"
+            />
+            <MetricCard
+              label="Matching Filter"
+              value={data.filtered_count}
+              caption={`At ${(data.threshold * 100).toFixed(0)}% cutoff`}
+            />
+          </div>
+
+          <ErrorTaxonomyFlowSvg
+            totalFp={data.total_false_positives}
+            totalFn={data.total_false_negatives}
+            exportedCount={data.exported_count}
+            threshold={data.threshold}
           />
-          <MetricCard
-            label="Total False Negatives"
-            value={data.total_false_negatives.toLocaleString()}
-            caption="Actual buyers missed (< 22%)"
-            accent="terracotta"
-            testId="total-fn-kpi"
-          />
-          <MetricCard
-            label="Deep-Dive Cases Exported"
-            value={data.exported_count}
-            caption="25 extreme FP + 25 extreme FN"
-            accent="cobalt"
-          />
-          <MetricCard
-            label="Matching Filter"
-            value={data.filtered_count}
-            caption={`At ${(data.threshold * 100).toFixed(0)}% cutoff`}
-          />
-        </div>
+        </>
       ) : null}
 
       {/* Filter & Sort Controls */}

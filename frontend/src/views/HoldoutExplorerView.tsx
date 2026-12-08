@@ -159,8 +159,8 @@ export const HoldoutExplorerView: React.FC<HoldoutExplorerViewProps> = ({
     <section aria-label="Holdout Predictions Explorer">
       <SectionHeader
         eyebrow="View 05 · Full Holdout Population (n = 2,441)"
-        title="Held-Out Predictions, Threshold Sweep & Calibration"
-        deck="Slide the decision cutoff from 0.05 to 0.80 to explore the Precision–Recall trade-off, verify probability calibration, and inspect any of the 2,441 holdout sessions."
+        title="Holdout Explorer, Cutoff Sweep & Calibration"
+        deck="Drag τ (0.05–0.80) to adjust Precision–Recall trade-offs across all 2,441 held-out sessions."
       />
 
       {errorMsg ? (
@@ -335,7 +335,6 @@ export const HoldoutExplorerView: React.FC<HoldoutExplorerViewProps> = ({
         hairline
         eyebrow="Session-Level Holdout Drill-Down"
         title={`Held-Out Predictions Ledger (${predictionsData?.total_count.toLocaleString() ?? "2,441"} Sessions)`}
-        deck="Filter by confusion outcome (TP/FP/TN/FN) or session ID, then open any session in the Live Scorer to examine its 14 features and drivers."
       />
 
       <div className="toolbar">

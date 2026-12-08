@@ -1,17 +1,19 @@
 /**
  * Editorial Design System Tokens
  *
- * Beginner notes:
- * - Default `:root` sets our Warm Honey-Sand cardstock (`#EFE2C6`), Deep Ink
- *   masthead (`#14181F`), crisp white cards (`#FFFFFF`), and warm honey-amber
- *   text selection highlight (`#F5D38E` instead of default browser blue).
- * - Each `[data-tab="..."]` selector swaps the light background palette per tab
- *   while maintaining identical lightness and high-contrast ink legibility:
- *     1. Live Scorer        -> Warm Honey-Sand (#EFE2C6)
- *     2. Input Guardrails   -> Mineral Sage (#DCE9DF)
- *     3. Misclassified      -> Soft Lavender-Slate (#E4E2F2)
- *     4. Evaluation Metrics -> Mist Sky Blue (#DBE6F4)
- *     5. Holdout Explorer   -> Pale Pistachio-Cream (#EAEAD7)
+ * - Default `:root` sets Warm Honey-Sand cardstock (`#EFE2C6`), Deep Ink
+ *   surfaces (`#14181F`), luminous dark-exhibit chart tokens, and vivid
+ *   tangerine-amber text selection (`#F4A966`).
+ * - Each `[data-tab="..."]` selector (mirrored on both `:root` and `.app-shell`)
+ *   swaps the light paper palette AND calibrates `--selection-bg` / `--focus-halo`
+ *   for strong contrast and color harmony on every tab (zero pink, no harsh
+ *   browser default blue, WCAG AAA `#141413` selection ink):
+ *     cover. Home Cover       -> Deep Ink (#14181F) · Selection: Vivid Tangerine (#F4A966)
+ *     1. Live Scorer          -> Warm Honey-Sand (#EFE2C6) · Selection: Vivid Tangerine (#F4A966)
+ *     2. Input Guardrails     -> Mineral Sage (#DCE9DF) · Selection: Mint-Jade (#7CE8BE)
+ *     3. Misclassified        -> Soft Lavender-Slate (#E4E2F2, zero pink) · Selection: Cool Indigo (#A5B4FC)
+ *     4. Evaluation Metrics   -> Mist Sky Blue (#DBE6F4) · Selection: Warm Apricot (#F6B26B)
+ *     5. Holdout Explorer     -> Pale Pistachio-Cream (#EAEAD7) · Selection: Chartreuse (#D5E270)
  */
 
 :root {
@@ -23,13 +25,24 @@
   --bg-sand: #e3cfa8;
   --bg-hover: #dac092;
 
-  /* Deep Ink Editorial Masthead */
+  /* Deep Ink Editorial Masthead & Dark-Background Exhibits */
   --bg-ink: #14181f;
   --bg-ink-elevated: #1d232d;
   --border-ink: #2c3442;
   --ink-ivory: #faf9f6;
   --ink-ivory-soft: #d5dae2;
   --ink-ivory-muted: #a1aab8;
+
+  /* Luminous Semantic Accents for Dark-Ink Flowcharts & Graphs */
+  --dark-surface: #14181f;
+  --dark-surface-elevated: #1b222d;
+  --dark-border: #2c3544;
+  --dark-gridline: rgba(148, 163, 184, 0.15);
+  --dark-cobalt: #60a5fa;
+  --dark-teal: #2dd4bf;
+  --dark-amber: #f3c677;
+  --dark-terracotta: #fb923c;
+  --dark-slate: #94a3b8;
 
   /* Structural Rules & Hairlines */
   --border-hairline: #dbc9a6;
@@ -41,15 +54,15 @@
   --ink-secondary: #43403b;
   --ink-muted: #656058;
 
-  /* Custom Text Selection & Focus Highlight (Warm Honey-Amber, never harsh blue) */
-  --selection-bg: #f5d38e;
+  /* Per-Tab Calibrated Text Selection & Focus Highlight (Default / Cover / Scorer) */
+  --selection-bg: #f4a966;
   --selection-ink: #141413;
-  --focus-halo: rgba(245, 211, 142, 0.55);
+  --focus-halo: rgba(244, 169, 102, 0.45);
 
   /* Active Tab Underline Accent */
   --tab-active-accent: #f3c677;
 
-  /* Semantic Data Encoding Palette (Colorblind-Safe) */
+  /* Semantic Data Encoding Palette (Colorblind-Safe on Light Surfaces) */
   --accent-cobalt: #1d4ed8;
   --accent-cobalt-tint: #eff6ff;
   --accent-cobalt-border: #bfdbfe;
@@ -74,14 +87,25 @@
 
   /* Layout, Elevation & Motion */
   --max-width: 1260px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --shadow-card: 0 2px 10px rgba(20, 24, 31, 0.045);
-  --shadow-hover: 0 8px 22px rgba(20, 24, 31, 0.08);
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --shadow-card: 0 2px 12px rgba(20, 24, 31, 0.05);
+  --shadow-hover: 0 10px 26px rgba(20, 24, 31, 0.09);
+  --shadow-ink: 0 14px 34px rgba(15, 19, 26, 0.16);
   --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Tab 01: Warm Honey-Sand */
+/* Cover Page: Deep Ink */
+:root[data-tab="cover"],
+.app-shell[data-tab="cover"] {
+  --selection-bg: #f4a966;
+  --selection-ink: #141413;
+  --focus-halo: rgba(244, 169, 102, 0.48);
+  --tab-active-accent: #f3c677;
+}
+
+/* Tab 01: Warm Honey-Sand · Selection: Vivid Tangerine-Orange (9.40:1 AAA) */
+:root[data-tab="scorer"],
 .app-shell[data-tab="scorer"] {
   --bg-paper: #efe2c6;
   --bg-paper-glow: rgba(218, 174, 98, 0.22);
@@ -91,9 +115,13 @@
   --border-hairline: #dbc9a6;
   --border-medium: #c0ab82;
   --tab-active-accent: #f3c677;
+  --selection-bg: #f4a966;
+  --selection-ink: #141413;
+  --focus-halo: rgba(244, 169, 102, 0.45);
 }
 
-/* Tab 02: Mineral Sage Paper */
+/* Tab 02: Mineral Sage Paper · Selection: Crisp Mint-Jade (12.41:1 AAA) */
+:root[data-tab="guardrails"],
 .app-shell[data-tab="guardrails"] {
   --bg-paper: #dce9df;
   --bg-paper-glow: rgba(110, 168, 134, 0.2);
@@ -103,9 +131,13 @@
   --border-hairline: #c2d6c7;
   --border-medium: #a5bfa9;
   --tab-active-accent: #6ee7b7;
+  --selection-bg: #7ce8be;
+  --selection-ink: #141413;
+  --focus-halo: rgba(124, 232, 190, 0.48);
 }
 
-/* Tab 03: Soft Lavender-Slate Paper (zero pink) */
+/* Tab 03: Soft Lavender-Slate Paper (zero pink) · Selection: Cool Indigo-Periwinkle (9.25:1 AAA) */
+:root[data-tab="misclassified"],
 .app-shell[data-tab="misclassified"] {
   --bg-paper: #e4e2f2;
   --bg-paper-glow: rgba(138, 132, 206, 0.19);
@@ -115,9 +147,13 @@
   --border-hairline: #cbc7df;
   --border-medium: #afa9cb;
   --tab-active-accent: #c4b5fd;
+  --selection-bg: #a5b4fc;
+  --selection-ink: #141413;
+  --focus-halo: rgba(165, 180, 252, 0.5);
 }
 
-/* Tab 04: Mist Sky Blue Paper */
+/* Tab 04: Mist Sky Blue Paper · Selection: Complementary Warm Apricot-Orange (10.09:1 AAA) */
+:root[data-tab="metrics"],
 .app-shell[data-tab="metrics"] {
   --bg-paper: #dbe6f4;
   --bg-paper-glow: rgba(122, 162, 224, 0.2);
@@ -127,9 +163,13 @@
   --border-hairline: #c1cfe2;
   --border-medium: #a3b5ce;
   --tab-active-accent: #93c5fd;
+  --selection-bg: #f6b26b;
+  --selection-ink: #141413;
+  --focus-halo: rgba(246, 178, 107, 0.45);
 }
 
-/* Tab 05: Pale Pistachio-Cream Paper */
+/* Tab 05: Pale Pistachio-Cream Paper · Selection: Crisp Chartreuse-Lime (13.12:1 AAA) */
+:root[data-tab="holdout"],
 .app-shell[data-tab="holdout"] {
   --bg-paper: #eaead7;
   --bg-paper-glow: rgba(178, 184, 114, 0.21);
@@ -139,4 +179,7 @@
   --border-hairline: #d3d3ba;
   --border-medium: #b6b698;
   --tab-active-accent: #d9e582;
+  --selection-bg: #d5e270;
+  --selection-ink: #141413;
+  --focus-halo: rgba(213, 226, 112, 0.48);
 }

@@ -2,13 +2,12 @@
  * Global editorial stylesheet.
  *
  * Beginner notes:
- * - CSS custom properties (`var(--...)`) come from `tokens.css` so colors,
- *   selection highlights, and typography stay consistent across all 5 tabs.
+ * - CSS custom properties (`var(--...)`) come from `tokens.css` so paper tones,
+ *   dark-ink exhibits, and per-tab text selection highlights coordinate cleanly.
  * - Custom SVG cursors use inline `data:image/svg+xml` URLs with explicit `width`,
  *   `height`, hotspot coordinates (`5 3` / `12 12`), and mandatory CSS fallback
  *   keywords (`auto`, `pointer`)—making zero external network requests.
- * - `::selection` replaces the default browser blue highlight with a warm
- *   honey-amber ink highlight (`#F5D38E` / `#141413`).
+ * - `::selection` uses the active tab's `--selection-bg` and `--selection-ink`.
  */
 
 *,
@@ -404,6 +403,67 @@ textarea {
   min-width: 0;
   box-shadow: var(--shadow-card);
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+/* High-Contrast Deep Ink Exhibit Plates for Dark Flowcharts & Graphs */
+.card-ink {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(165deg, #161b24 0%, #10141b 100%);
+  color: var(--ink-ivory);
+  border: 1px solid var(--dark-border);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  min-width: 0;
+  box-shadow: var(--shadow-ink), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.card-ink::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.03) 35%,
+    rgba(255, 255, 255, 0) 70%,
+    rgba(243, 198, 119, 0.16) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.card-ink-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.card-ink .card-title {
+  color: var(--ink-ivory-soft);
+  margin-bottom: 0;
+}
+
+.card-ink-meta {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-ivory-muted);
+}
+
+.card-ink-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12.5px;
+  color: var(--ink-ivory-soft);
+  margin: 4px 0 12px;
 }
 
 .card-sand {
@@ -1160,9 +1220,368 @@ select.input-control option {
   .svg-arc-animated,
   .metric-card,
   .preset-card,
-  .action-chip {
+  .action-chip,
+  .hero-fade-rise,
+  .hero-fade-rise-1,
+  .hero-fade-rise-2,
+  .hero-fade-rise-3 {
     animation: none !important;
     transition: none !important;
     transform: none !important;
+  }
+}
+
+/* ---------- Cover Link inside Masthead ---------- */
+
+.cover-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-ink);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-ivory-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.cover-link-btn:hover {
+  background: rgba(243, 198, 119, 0.14);
+  border-color: var(--tab-active-accent);
+  color: var(--ink-ivory);
+}
+
+/* ---------- Atmospheric Homepage Cover (Deep Ink + Liquid Glass) ---------- */
+
+.home-cover {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background-color: var(--bg-ink);
+  color: var(--ink-ivory);
+  overflow: hidden;
+}
+
+.hero-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(circle at 20% 80%, rgba(29, 78, 216, 0.25), transparent 55%),
+    radial-gradient(circle at 82% 76%, rgba(243, 198, 119, 0.16), transparent 48%),
+    var(--bg-ink);
+  pointer-events: none;
+}
+
+.hero-webgl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.hero-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.hero-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse 72% 64% at 50% 48%,
+      rgba(14, 18, 25, 0.74) 0%,
+      rgba(14, 18, 25, 0.46) 54%,
+      rgba(14, 18, 25, 0.86) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(14, 18, 25, 0.68) 0%,
+      rgba(14, 18, 25, 0.14) 40%,
+      rgba(14, 18, 25, 0.78) 100%
+    );
+}
+
+.hero-grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.12;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cfilter id='heroGrain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23heroGrain)' opacity='0.85'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 220px 220px;
+}
+
+.home-cover > header,
+.home-cover > main,
+.home-cover > footer {
+  position: relative;
+  z-index: 2;
+}
+
+.hero-topbar {
+  width: 100%;
+}
+
+.hero-topbar-inner {
+  max-width: var(--max-width);
+  margin: 0 auto;
+  padding: 20px 28px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.hero-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-ivory-soft);
+}
+
+.hero-brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dark-amber);
+  box-shadow: 0 0 12px rgba(243, 198, 119, 0.65);
+}
+
+/* Liquid Glass Specular Rim (inspired by multi-agent-system, calibrated for Deep Ink contrast) */
+.liquid-glass {
+  position: relative;
+  overflow: hidden;
+  background: rgba(20, 24, 31, 0.42);
+  backdrop-filter: blur(12px) saturate(1.15);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.14),
+    0 10px 30px rgba(0, 0, 0, 0.28);
+  border: none;
+}
+
+.liquid-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.25px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.14) 22%,
+    rgba(255, 255, 255, 0.03) 50%,
+    rgba(243, 198, 119, 0.18) 82%,
+    rgba(255, 255, 255, 0.36) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.hero-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 36px 24px 48px;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.hero-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--dark-amber);
+  margin-bottom: 18px;
+}
+
+.hero-display {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: clamp(3rem, 6.4vw, 5.5rem);
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+  color: var(--ink-ivory);
+  max-width: 17ch;
+  text-shadow: 0 6px 28px rgba(0, 0, 0, 0.35);
+}
+
+.hero-display em {
+  font-style: italic;
+  color: var(--dark-amber);
+}
+
+.hero-deck {
+  margin-top: 20px;
+  font-size: clamp(1rem, 1.4vw, 1.15rem);
+  line-height: 1.55;
+  color: var(--ink-ivory-soft);
+  max-width: 54ch;
+}
+
+.hero-actions {
+  margin-top: 34px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+
+.hero-cta-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 15px 34px;
+  border-radius: 999px;
+  font-size: 15.5px;
+  font-weight: 500;
+  color: var(--ink-ivory);
+  background: rgba(29, 78, 216, 0.32);
+  transition: transform 0.22s var(--ease-editorial), background 0.22s ease, box-shadow 0.22s ease;
+}
+
+.hero-cta-primary:hover {
+  transform: translateY(-2px) scale(1.02);
+  background: rgba(29, 78, 216, 0.52);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    0 14px 36px rgba(29, 78, 216, 0.32);
+}
+
+.hero-cta-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 15px 24px;
+  border-radius: 999px;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--ink-ivory-soft);
+  transition: transform 0.22s var(--ease-editorial), color 0.18s ease, background 0.2s ease;
+}
+
+.hero-cta-secondary:hover {
+  transform: translateY(-2px);
+  color: var(--ink-ivory);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.hero-quick-nav {
+  margin-top: 26px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.hero-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 15px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--ink-ivory-soft);
+  transition: transform 0.18s var(--ease-editorial), color 0.16s ease, background 0.18s ease;
+}
+
+.hero-tab-chip:hover {
+  transform: translateY(-1px);
+  color: var(--ink-ivory);
+  background: rgba(243, 198, 119, 0.14);
+}
+
+.hero-tab-chip-idx {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--dark-amber);
+}
+
+.hero-bottom-bar {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(16, 20, 27, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.hero-bottom-inner {
+  max-width: var(--max-width);
+  margin: 0 auto;
+  padding: 14px 28px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-ivory-muted);
+}
+
+@keyframes heroFadeRise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hero-fade-rise {
+  animation: heroFadeRise 0.72s var(--ease-editorial) both;
+}
+
+.hero-fade-rise-1 {
+  animation: heroFadeRise 0.72s var(--ease-editorial) 0.12s both;
+}
+
+.hero-fade-rise-2 {
+  animation: heroFadeRise 0.72s var(--ease-editorial) 0.24s both;
+}
+
+.hero-fade-rise-3 {
+  animation: heroFadeRise 0.72s var(--ease-editorial) 0.36s both;
+}
+
+@media (max-width: 640px) {
+  .hero-topbar-inner,
+  .hero-bottom-inner {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .hero-actions {
+    width: 100%;
+  }
+
+  .hero-cta-primary,
+  .hero-cta-secondary {
+    width: 100%;
+    justify-content: center;
   }
 }
