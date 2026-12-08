@@ -76,7 +76,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def get_service(request: Request) -> ExplorerService:
     """FastAPI dependency returning the startup-cached `ExplorerService` instance."""
-    return request.app.state.service
+    svc = getattr(request.app.state, "service", None)
+    if svc is None:
+        svc = ExplorerService.from_artifacts()
+        request.app.state.service = svc
+    return svc
 
 
 def _sanitize_for_json(value: Any) -> Any:

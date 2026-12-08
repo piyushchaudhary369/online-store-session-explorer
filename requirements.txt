@@ -1,0 +1,2 @@
+# Runtime-only dependencies for Vercel deployment (for local dev and tests, use backend/requirements.txt)
+-r backend/requirements.prod.txt
