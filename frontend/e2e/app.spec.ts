@@ -38,6 +38,7 @@ interface TelemetryRecorder {
 
 interface TelemetryOptions {
   allowExpected422OnScore?: boolean;
+  allowExpected422OnBatch?: boolean;
 }
 
 function attachTelemetry(
@@ -52,7 +53,7 @@ function attachTelemetry(
     if (msg.type() === "error") {
       // Chromium logs a network console error when testing intentional HTTP 422 guardrail rejections.
       if (
-        options.allowExpected422OnScore &&
+        (options.allowExpected422OnScore || options.allowExpected422OnBatch) &&
         msg.text().includes("status of 422")
       ) {
         return;
@@ -71,6 +72,14 @@ function attachTelemetry(
         options.allowExpected422OnScore &&
         res.status() === 422 &&
         res.url().includes("/api/score") &&
+        res.request().method() === "POST"
+      ) {
+        return;
+      }
+      if (
+        options.allowExpected422OnBatch &&
+        res.status() === 422 &&
+        res.url().includes("/api/analyze-batch") &&
         res.request().method() === "POST"
       ) {
         return;
@@ -105,7 +114,7 @@ async function navigateToTab(
 }
 
 test.describe("Online Store Session Explorer E2E", () => {
-  test("Homepage Cover: atmospheric backdrop, health pill, quick-jump pills, and Cover <-> Workbench navigation", async ({
+  test("Homepage Cover: atmospheric backdrop, dual-mode switcher, beginner guide, and Cover <-> Workspace navigation", async ({
     page,
   }) => {
     const telemetry = attachTelemetry(page);
@@ -117,7 +126,7 @@ test.describe("Online Store Session Explorer E2E", () => {
     expect((await healthPromise).status()).toBe(200);
 
     await expect(page.getByTestId("home-cover")).toBeVisible();
-    await expect(page.getByTestId("cover-health-pill")).toContainText("API Online");
+    await expect(page.getByTestId("cover-health-pill")).toContainText("Store Estimator Online");
     await expect(page.locator("html")).toHaveAttribute("data-tab", "cover");
 
     // Verify dual-layer WebGL + Canvas clickstream backdrop renders with real geometry
@@ -134,11 +143,17 @@ test.describe("Online Store Session Explorer E2E", () => {
     expect(trailBox!.width).toBeGreaterThan(0);
     expect(trailBox!.height).toBeGreaterThan(0);
 
+    // Beginner Seller Guide is present below the fold on the Cover
+    await expect(page.getByTestId("cover-seller-guide")).toContainText("No data science needed");
+
     // Exercise pointer deflection & click-pulse telemetry on empty backdrop corner
     await page.mouse.move(120, 120);
     await page.mouse.click(120, 120);
 
-    // Enter Live Scorer via primary liquid-glass CTA
+    // Default Store Owner CTA enters unified Store Owner view
+    const insightsPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/store-insights") && res.request().method() === "GET",
+    );
     const samplesPromise = page.waitForResponse(
       (res) => res.url().includes("/api/sessions/samples") && res.request().method() === "GET",
     );
@@ -146,14 +161,16 @@ test.describe("Online Store Session Explorer E2E", () => {
       (res) => res.url().includes("/api/score") && res.request().method() === "POST",
     );
     await page.getByTestId("enter-workbench-btn").click();
+    expect((await insightsPromise).status()).toBe(200);
     expect((await samplesPromise).status()).toBe(200);
     expect((await scorePromise).status()).toBe(200);
+    await expect(page.getByTestId("store-owner-view")).toBeVisible();
 
-    await expect(page.getByTestId("scoring-pipeline-flow")).toBeVisible();
-
-    // Return to Cover via Masthead link, then jump straight into Guardrails
+    // Return to Cover, toggle to Data Analyst mode, and jump straight into Guardrails
     await page.getByTestId("back-to-cover-btn").click();
     await expect(page.getByTestId("home-cover")).toBeVisible();
+    await page.getByTestId("cover-mode-analyst").click();
+    await expect(page.getByTestId("cover-health-pill")).toContainText("API Online");
 
     const availPromise = page.waitForResponse(
       (res) => res.url().includes("/api/input-availability") && res.request().method() === "GET",
@@ -161,6 +178,93 @@ test.describe("Online Store Session Explorer E2E", () => {
     await page.getByTestId("cover-jump-guardrails").click();
     expect((await availPromise).status()).toBe(200);
     await expect(page.getByTestId("session-timeline-svg")).toBeVisible();
+
+    telemetry.assertClean();
+  });
+
+  test("Store Owner Mode: unified single-tab estimator, CSV upload analyzer, store trends, surprises, and mode toggle", async ({
+    page,
+  }) => {
+    const telemetry = attachTelemetry(page, { allowExpected422OnBatch: true });
+
+    const scoreInitPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.goto("/?mode=store");
+    expect((await scoreInitPromise).status()).toBe(200);
+    await expect(page.getByTestId("store-owner-view")).toBeVisible();
+
+    // 1. Live Visitor Check: plain everyday phrasing & click simulation
+    await expect(page.getByTestId("store-output-card")).toContainText("chance");
+    await expect(page.getByTestId("store-next-step-callout")).toBeVisible();
+
+    const freshPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.getByTestId("store-reset-journey-btn").click();
+    expect((await freshPromise).status()).toBe(200);
+
+    const comparePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.getByTestId("store-action-compare").click();
+    const compareRes = await comparePromise;
+    expect(compareRes.status()).toBe(200);
+
+    // Switch to Adjust Numbers and live-score custom product views
+    await page.getByTestId("store-mode-adjust").click();
+    const adjustScorePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/score") && res.request().method() === "POST",
+    );
+    await page.getByTestId("store-input-ProductRelated").fill("65");
+    expect((await adjustScorePromise).status()).toBe(200);
+
+    // 2. Upload & Analyze Store Data: 1-click Demo CSV -> direct numeric highlights + load row
+    const demoCsvPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/store-demo-csv") && res.request().method() === "GET",
+    );
+    const analyzeDemoPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/analyze-batch") && res.request().method() === "POST",
+    );
+    await page.getByTestId("btn-try-demo-csv").click();
+    expect((await demoCsvPromise).status()).toBe(200);
+    expect((await analyzeDemoPromise).status()).toBe(200);
+
+    await expect(page.getByTestId("batch-results-panel")).toBeVisible();
+    await expect(page.getByTestId("batch-likely-kpi")).toContainText("/ 25");
+    await expect(page.getByTestId("batch-outcome-kpi")).toContainText("/ 8");
+    await expect(page.getByTestId("batch-distribution-chart")).toBeVisible();
+    await expect(page.getByTestId("batch-highlights-grid")).toContainText("Product Pages Viewed");
+
+    // Test leaky CSV rejection in plain English (PageValues blocked)
+    await page.getByTestId("btn-toggle-paste-csv").click();
+    await page
+      .getByTestId("paste-csv-textarea")
+      .fill("ProductRelated,ProductRelated_Duration,PageValues\n12,300,25.0\n");
+    const leakyBatchPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/analyze-batch") && res.request().method() === "POST",
+    );
+    await page.getByTestId("btn-analyze-pasted-csv").click();
+    expect((await leakyBatchPromise).status()).toBe(422);
+    await expect(page.getByTestId("batch-error-alert")).toContainText("PageValues");
+
+    // 3. Store Trends: switch dimensions dynamically
+    await expect(page.getByTestId("store-insights-chart")).toBeVisible();
+    await page.getByTestId("insight-dim-time_spent").click();
+    await expect(page.getByTestId("store-insights-chart")).toContainText("10m – 25m");
+    await page.getByTestId("insight-dim-visitor_type").click();
+    await expect(page.getByTestId("store-insights-chart")).toContainText("Returning");
+
+    // 4. Surprising Visits: verify spotlight cards and filter
+    await expect(page.getByTestId("surprise-fp-spotlight")).toBeVisible();
+    await expect(page.getByTestId("surprise-fn-spotlight")).toBeVisible();
+    await page.getByTestId("surprise-filter-FN").click();
+    await expect(page.getByTestId("store-surprises-table")).toContainText("Bought");
+
+    // 5. Switch from header toggle to Data Analyst mode -> 5-tab workbench appears
+    await page.getByTestId("mode-toggle-analyst").click();
+    await expect(page.getByTestId("nav-tab-guardrails")).toBeVisible();
+    await expect(page.getByTestId("scoring-pipeline-flow")).toBeVisible();
 
     telemetry.assertClean();
   });

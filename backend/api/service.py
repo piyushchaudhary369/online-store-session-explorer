@@ -20,19 +20,30 @@ Why we cache artifacts once in a service object during FastAPI `lifespan`:
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+import math
 from pathlib import Path
 from typing import Any
 
 import joblib
 import numpy as np
 import pandas as pd
+from fastapi import HTTPException
 from scipy.special import logit
 from sklearn.metrics import brier_score_loss
 
 from backend.api.schemas import (
     INPUT_SCHEMA_DOCS,
+    BatchAnalyzeRequest,
+    BatchAnalyzeResponse,
+    BatchAttributeHighlight,
+    BatchDistributionBin,
+    BatchOutcomeCheck,
+    BatchSessionRowResult,
     CalibrationBin,
+    DemoCsvResponse,
     ExcludedVariableInfo,
     FeatureDriver,
     HealthResponse,
@@ -41,6 +52,8 @@ from backend.api.schemas import (
     HoldoutPredictionsResponse,
     IncludedInputInfo,
     InputAvailabilityResponse,
+    InsightBucket,
+    InsightDimension,
     MisclassifiedExample,
     MisclassifiedResponse,
     ProbabilityHistogramBin,
@@ -49,6 +62,8 @@ from backend.api.schemas import (
     ScoreResponse,
     SessionDetailResponse,
     SessionFeaturesInput,
+    StoreInsightsOverview,
+    StoreInsightsResponse,
     ThresholdSummary,
     ThresholdSweepPoint,
 )
@@ -129,6 +144,341 @@ LEAKAGE_RISK_DESCRIPTIONS: dict[str, str] = {
         "all feature inputs."
     ),
 }
+
+# Friendly header aliases accepted by batch CSV upload so everyday merchants
+# don't need exact UCI column names while leaky GA columns remain strictly blocked.
+BATCH_COLUMN_ALIASES: dict[str, str] = {
+    "productrelated": "ProductRelated",
+    "product_pages": "ProductRelated",
+    "productpages": "ProductRelated",
+    "products_viewed": "ProductRelated",
+    "productrelated_duration": "ProductRelated_Duration",
+    "product_duration": "ProductRelated_Duration",
+    "product_time": "ProductRelated_Duration",
+    "product_seconds": "ProductRelated_Duration",
+    "administrative": "Administrative",
+    "admin_pages": "Administrative",
+    "cart_pages": "Administrative",
+    "account_pages": "Administrative",
+    "administrative_duration": "Administrative_Duration",
+    "admin_duration": "Administrative_Duration",
+    "cart_time": "Administrative_Duration",
+    "account_time": "Administrative_Duration",
+    "informational": "Informational",
+    "info_pages": "Informational",
+    "faq_pages": "Informational",
+    "informational_duration": "Informational_Duration",
+    "info_duration": "Informational_Duration",
+    "faq_time": "Informational_Duration",
+    "specialday": "SpecialDay",
+    "special_day": "SpecialDay",
+    "holiday_proximity": "SpecialDay",
+    "month": "Month",
+    "operatingsystems": "OperatingSystems",
+    "operating_systems": "OperatingSystems",
+    "os": "OperatingSystems",
+    "browser": "Browser",
+    "region": "Region",
+    "traffictype": "TrafficType",
+    "traffic_type": "TrafficType",
+    "visitortype": "VisitorType",
+    "visitor_type": "VisitorType",
+    "visitor": "VisitorType",
+    "weekend": "Weekend",
+    "is_weekend": "Weekend",
+}
+
+FORBIDDEN_BATCH_LEAKY_KEYS: dict[str, str] = {
+    "pagevalues": "PageValues",
+    "page_values": "PageValues",
+    "bouncerates": "BounceRates",
+    "bounce_rates": "BounceRates",
+    "exitrates": "ExitRates",
+    "exit_rates": "ExitRates",
+}
+
+BATCH_LABEL_KEYS: set[str] = {"session_id", "session", "visit_id", "id", "label", "visitor_id"}
+BATCH_OUTCOME_KEYS: set[str] = {"revenue", "purchased", "bought", "converted"}
+
+MONTH_NORMALIZATION: dict[str, str] = {
+    "feb": "Feb",
+    "february": "Feb",
+    "mar": "Mar",
+    "march": "Mar",
+    "may": "May",
+    "jun": "June",
+    "june": "June",
+    "jul": "Jul",
+    "july": "Jul",
+    "aug": "Aug",
+    "august": "Aug",
+    "sep": "Sep",
+    "sept": "Sep",
+    "september": "Sep",
+    "oct": "Oct",
+    "october": "Oct",
+    "nov": "Nov",
+    "november": "Nov",
+    "dec": "Dec",
+    "december": "Dec",
+}
+
+MONTH_ORDER: tuple[str, ...] = ("Feb", "Mar", "May", "June", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _format_duration_short(seconds: float) -> str:
+    """Format seconds into compact human text like `12m 30s` or `45s`."""
+    if not math.isfinite(seconds) or seconds <= 0:
+        return "0s"
+    rounded = int(round(seconds))
+    if rounded < 60:
+        return f"{rounded}s"
+    mins, secs = divmod(rounded, 60)
+    return f"{mins}m" if secs == 0 else f"{mins}m {secs}s"
+
+
+def _parse_bool_flag(raw: Any, field_name: str, row_num: int) -> bool:
+    """Parse boolean values from JSON primitives or CSV text strings."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        if raw == 1:
+            return True
+        if raw == 0:
+            return False
+    text = str(raw).strip().lower()
+    if text in {"true", "1", "yes", "y", "weekend"}:
+        return True
+    if text in {"false", "0", "no", "n", "weekday"}:
+        return False
+    raise HTTPException(
+        status_code=422,
+        detail=f"Row {row_num}: '{field_name}' must be true/false (got '{raw}').",
+    )
+
+
+def _parse_int_value(raw: Any, field_name: str, row_num: int) -> int:
+    """Parse strict integer values from JSON numbers or CSV strings."""
+    if isinstance(raw, bool):
+        raise HTTPException(status_code=422, detail=f"Row {row_num}: '{field_name}' must be a whole number.")
+    if isinstance(raw, (int, np.integer)):
+        return int(raw)
+    if isinstance(raw, (float, np.floating)):
+        if not math.isfinite(float(raw)) or not float(raw).is_integer():
+            raise HTTPException(status_code=422, detail=f"Row {row_num}: '{field_name}' must be a whole number.")
+        return int(raw)
+    text = str(raw).strip()
+    if not text:
+        raise HTTPException(status_code=422, detail=f"Row {row_num}: '{field_name}' is blank.")
+    try:
+        num = float(text)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Row {row_num}: '{field_name}' must be a whole number (got '{raw}').",
+        ) from exc
+    if not math.isfinite(num) or not num.is_integer():
+        raise HTTPException(
+            status_code=422,
+            detail=f"Row {row_num}: '{field_name}' must be a whole number (got '{raw}').",
+        )
+    return int(num)
+
+
+def _parse_float_value(raw: Any, field_name: str, row_num: int) -> float:
+    """Parse finite float values from JSON numbers, CSV strings, or holiday words."""
+    if isinstance(raw, bool):
+        raise HTTPException(status_code=422, detail=f"Row {row_num}: '{field_name}' must be a number.")
+    if field_name == "SpecialDay" and isinstance(raw, str):
+        word = raw.strip().lower()
+        if word in {"none", "normal", "regular"}:
+            return 0.0
+        if word in {"near", "approaching"}:
+            return 0.4
+        if word in {"peak", "holiday"}:
+            return 0.8
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Row {row_num}: '{field_name}' must be a valid number (got '{raw}').",
+        ) from exc
+    if not math.isfinite(val):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Row {row_num}: '{field_name}' cannot be NaN or Infinity.",
+        )
+    return val
+
+
+def _build_store_insights(dev_df: pd.DataFrame) -> StoreInsightsResponse:
+    """
+    Compute real store-wide browsing-to-purchase patterns from historical
+    development visits (Train + Validation = 9,764 clean sessions), keeping the
+    2,441 held-out test set completely untouched.
+    """
+    y = dev_df[TARGET_COLUMN].astype(int)
+    total = int(len(dev_df))
+    overall_rate = float(y.mean()) if total > 0 else 0.1565
+
+    buyers_df = dev_df[y == 1]
+    others_df = dev_df[y == 0]
+
+    overview = StoreInsightsOverview(
+        total_sessions=total,
+        overall_purchase_rate=round(overall_rate, 4),
+        buyer_median_products=int(round(float(buyers_df["ProductRelated"].median()))),
+        non_buyer_median_products=int(round(float(others_df["ProductRelated"].median()))),
+        buyer_median_minutes=round(float(buyers_df["ProductRelated_Duration"].median()) / 60.0, 1),
+        non_buyer_median_minutes=round(float(others_df["ProductRelated_Duration"].median()) / 60.0, 1),
+    )
+
+    def make_buckets(labels: list[str], masks: list[pd.Series]) -> list[InsightBucket]:
+        buckets: list[InsightBucket] = []
+        for label, mask in zip(labels, masks):
+            cnt = int(mask.sum())
+            buy_cnt = int(y[mask].sum()) if cnt > 0 else 0
+            rate = float(buy_cnt / cnt) if cnt > 0 else 0.0
+            lift = float(rate / overall_rate) if overall_rate > 0 else 1.0
+            buckets.append(
+                InsightBucket(
+                    label=label,
+                    sessions=cnt,
+                    buyers=buy_cnt,
+                    purchase_rate=round(rate, 4),
+                    lift_vs_avg=round(lift, 2),
+                )
+            )
+        return buckets
+
+    prd = dev_df["ProductRelated"]
+    prd_buckets = make_buckets(
+        ["0 pages", "1–5 pages", "6–15 pages", "16–30 pages", "31–60 pages", "61+ pages"],
+        [
+            prd == 0,
+            (prd >= 1) & (prd <= 5),
+            (prd >= 6) & (prd <= 15),
+            (prd >= 16) & (prd <= 30),
+            (prd >= 31) & (prd <= 60),
+            prd >= 61,
+        ],
+    )
+
+    dur_min = dev_df["ProductRelated_Duration"] / 60.0
+    time_buckets = make_buckets(
+        ["0m (No dwell)", "Under 2m", "2m – 10m", "10m – 25m", "25m+"],
+        [
+            dur_min <= 0.0,
+            (dur_min > 0.0) & (dur_min < 2.0),
+            (dur_min >= 2.0) & (dur_min < 10.0),
+            (dur_min >= 10.0) & (dur_min < 25.0),
+            dur_min >= 25.0,
+        ],
+    )
+
+    vis = dev_df["VisitorType"].astype(str)
+    has_adm = dev_df["Administrative"] > 0
+    vis_labels = [
+        "New · No Cart Check",
+        "New · Checked Cart",
+        "Returning · No Cart Check",
+        "Returning · Checked Cart",
+    ]
+    vis_masks = [
+        (vis == "New_Visitor") & (~has_adm),
+        (vis == "New_Visitor") & has_adm,
+        (vis == "Returning_Visitor") & (~has_adm),
+        (vis == "Returning_Visitor") & has_adm,
+    ]
+    other_mask = ~vis.isin(["New_Visitor", "Returning_Visitor"])
+    if int(other_mask.sum()) > 0:
+        vis_labels.append("Other / Unrecognized")
+        vis_masks.append(other_mask)
+    visitor_buckets = make_buckets(vis_labels, vis_masks)
+
+    month_col = dev_df["Month"].astype(str)
+    present_months = [m for m in MONTH_ORDER if int((month_col == m).sum()) > 0]
+    month_buckets = make_buckets(
+        present_months,
+        [month_col == m for m in present_months],
+    )
+
+    dimensions = [
+        InsightDimension(
+            dimension_id="products_viewed",
+            title="Products Viewed",
+            headline="Shoppers browsing 31–60 product pages buy roughly twice as often as quick 1–5 page visitors.",
+            buckets=prd_buckets,
+        ),
+        InsightDimension(
+            dimension_id="time_spent",
+            title="Time on Products",
+            headline="Conversion climbs steadily once shoppers spend 10+ minutes actively exploring items.",
+            buckets=time_buckets,
+        ),
+        InsightDimension(
+            dimension_id="visitor_type",
+            title="New vs Returning",
+            headline="Checking an account or cart page lifts buying odds strongly—especially for repeat shoppers.",
+            buckets=visitor_buckets,
+        ),
+        InsightDimension(
+            dimension_id="season_month",
+            title="Month & Season",
+            headline="Holiday shopping surges in November, reaching the store's highest monthly buy rate.",
+            buckets=month_buckets,
+        ),
+    ]
+
+    return StoreInsightsResponse(overview=overview, dimensions=dimensions)
+
+
+def _build_demo_csv_text(val_df: pd.DataFrame) -> DemoCsvResponse:
+    """Create a 25-row realistic sample store CSV from clean validation visits."""
+    buyers = val_df[val_df[TARGET_COLUMN].astype(int) == 1].head(8)
+    non_buyers = val_df[val_df[TARGET_COLUMN].astype(int) == 0].head(17)
+    sample_df = pd.concat([buyers, non_buyers], ignore_index=True)
+
+    cols = [
+        "session_id",
+        "ProductRelated",
+        "ProductRelated_Duration",
+        "Administrative",
+        "Administrative_Duration",
+        "Informational",
+        "Informational_Duration",
+        "Month",
+        "VisitorType",
+        "SpecialDay",
+        "Weekend",
+        "Revenue",
+    ]
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(cols)
+    for idx, (_, row) in enumerate(sample_df.iterrows(), start=1):
+        writer.writerow(
+            [
+                f"visit_{idx:02d}",
+                int(row["ProductRelated"]),
+                round(float(row["ProductRelated_Duration"]), 2),
+                int(row["Administrative"]),
+                round(float(row["Administrative_Duration"]), 2),
+                int(row["Informational"]),
+                round(float(row["Informational_Duration"]), 2),
+                str(row["Month"]),
+                str(row["VisitorType"]),
+                round(float(row["SpecialDay"]), 1),
+                bool(row["Weekend"]),
+                bool(int(row[TARGET_COLUMN]) == 1),
+            ]
+        )
+    return DemoCsvResponse(
+        filename="demo_store_visits.csv",
+        row_count=len(sample_df),
+        csv_text=buf.getvalue(),
+    )
 
 
 def _to_json_native_features(row: pd.Series) -> dict[str, Any]:
@@ -211,6 +561,8 @@ class ExplorerService:
         misclassified: dict[str, Any],
         holdout_predictions: list[dict[str, Any]],
         session_features: dict[str, dict[str, Any]],
+        store_insights: StoreInsightsResponse | None = None,
+        demo_csv: DemoCsvResponse | None = None,
     ) -> None:
         self.pipeline = pipeline
         self.metrics = metrics
@@ -219,6 +571,8 @@ class ExplorerService:
         self.misclassified = misclassified
         self.holdout_predictions = holdout_predictions
         self.session_features = session_features
+        self.store_insights = store_insights
+        self.demo_csv = demo_csv
 
         self.threshold: float = float(getattr(pipeline, "threshold_", 0.22))
         self.model_name: str = str(getattr(pipeline, "model_name_", "Calibrated_LGBM_CatBoost_Duo"))
@@ -264,6 +618,10 @@ class ExplorerService:
         for sid, (_, row) in zip(test_session_ids, sanitized_test_df.iterrows()):
             session_features[sid] = _to_json_native_features(row)
 
+        dev_df = pd.concat([splits.train_df, splits.val_df], ignore_index=True)
+        store_insights = _build_store_insights(dev_df)
+        demo_csv = _build_demo_csv_text(splits.val_df)
+
         return cls(
             pipeline=pipeline,
             metrics=metrics,
@@ -272,6 +630,8 @@ class ExplorerService:
             misclassified=misclassified,
             holdout_predictions=holdout_predictions,
             session_features=session_features,
+            store_insights=store_insights,
+            demo_csv=demo_csv,
         )
 
     def get_health(self) -> HealthResponse:
@@ -720,4 +1080,373 @@ class ExplorerService:
             positive_rate=pos_rate,
             n_test=len(self.holdout_predictions),
             probability_histogram=probability_histogram,
+        )
+
+    def get_store_insights(self) -> StoreInsightsResponse:
+        """Return aggregated browsing-to-purchase patterns computed from historical store visits."""
+        if self.store_insights is None:
+            splits = load_and_split_dataset(csv_path=DEFAULT_CSV_PATH, random_state=RANDOM_STATE)
+            dev_df = pd.concat([splits.train_df, splits.val_df], ignore_index=True)
+            self.store_insights = _build_store_insights(dev_df)
+        return self.store_insights
+
+    def get_demo_csv(self) -> DemoCsvResponse:
+        """Return a 25-row realistic sample CSV for testing batch store analysis."""
+        if self.demo_csv is None:
+            splits = load_and_split_dataset(csv_path=DEFAULT_CSV_PATH, random_state=RANDOM_STATE)
+            self.demo_csv = _build_demo_csv_text(splits.val_df)
+        return self.demo_csv
+
+    def _default_feature_fallbacks(self) -> dict[str, Any]:
+        """Return baseline store defaults used when optional merchant columns are omitted."""
+        baseline: dict[str, dict[str, Any]] = getattr(self.pipeline, "reference_baseline_", {})
+
+        def ref_int(col: str, fallback: int) -> int:
+            raw = baseline.get(col, {}).get("primary", fallback)
+            return int(raw)
+
+        return {
+            "Administrative": 0,
+            "Administrative_Duration": 0.0,
+            "Informational": 0,
+            "Informational_Duration": 0.0,
+            "SpecialDay": 0.0,
+            "Month": str(baseline.get("Month", {}).get("primary", "Nov")),
+            "OperatingSystems": ref_int("OperatingSystems", 2),
+            "Browser": ref_int("Browser", 2),
+            "Region": ref_int("Region", 1),
+            "TrafficType": ref_int("TrafficType", 2),
+            "VisitorType": str(baseline.get("VisitorType", {}).get("primary", "Returning_Visitor")),
+            "Weekend": False,
+        }
+
+    def analyze_batch(self, request: BatchAnalyzeRequest) -> BatchAnalyzeResponse:
+        """
+        Validate, sanitize, score, and summarize a batch of store sessions from
+        uploaded CSV text or JSON rows while enforcing zero-leakage guardrails.
+        """
+        raw_rows: list[dict[str, Any]] = []
+        if request.csv_text is not None and request.csv_text.strip():
+            cleaned_csv = request.csv_text.lstrip("\ufeff").strip()
+            reader = csv.DictReader(io.StringIO(cleaned_csv))
+            if not reader.fieldnames:
+                raise HTTPException(
+                    status_code=422,
+                    detail="CSV file appears empty or missing a header row.",
+                )
+            for rec in reader:
+                if rec is None:
+                    continue
+                if all(v is None or str(v).strip() == "" for v in rec.values()):
+                    continue
+                raw_rows.append(dict(rec))
+        elif request.rows is not None:
+            raw_rows = list(request.rows)
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail="Upload a CSV file or provide at least 1 session row to analyze.",
+            )
+
+        if not raw_rows:
+            raise HTTPException(
+                status_code=422,
+                detail="No visitor rows were found. Make sure your file has data below the header.",
+            )
+        if len(raw_rows) > 500:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Batch limit is 500 sessions per upload (received {len(raw_rows)}).",
+            )
+
+        defaults = self._default_feature_fallbacks()
+        auto_filled_set: set[str] = set()
+        validated_models: list[SessionFeaturesInput] = []
+        labels: list[str] = []
+        actual_outcomes: list[bool | None] = []
+
+        int_fields = {
+            "Administrative",
+            "Informational",
+            "ProductRelated",
+            "OperatingSystems",
+            "Browser",
+            "Region",
+            "TrafficType",
+        }
+        float_fields = {
+            "Administrative_Duration",
+            "Informational_Duration",
+            "ProductRelated_Duration",
+            "SpecialDay",
+        }
+
+        for idx, raw_row in enumerate(raw_rows, start=1):
+            canonical_row: dict[str, Any] = {}
+            row_label: str | None = None
+            row_actual: bool | None = None
+
+            for raw_key, raw_val in raw_row.items():
+                if raw_key is None:
+                    continue
+                key_norm = str(raw_key).strip().lower().replace(" ", "_")
+
+                if key_norm in FORBIDDEN_BATCH_LEAKY_KEYS:
+                    bad_name = FORBIDDEN_BATCH_LEAKY_KEYS[key_norm]
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            f"Blocked post-checkout column '{bad_name}': remove Google Analytics "
+                            "checkout/exit aggregates (PageValues, ExitRates, BounceRates) so predictions stay honest."
+                        ),
+                    )
+
+                if key_norm in BATCH_OUTCOME_KEYS:
+                    if raw_val is not None and str(raw_val).strip() != "":
+                        row_actual = _parse_bool_flag(raw_val, str(raw_key), idx)
+                    continue
+
+                if key_norm in BATCH_LABEL_KEYS:
+                    if raw_val is not None and str(raw_val).strip() != "":
+                        row_label = str(raw_val).strip()
+                    continue
+
+                mapped = BATCH_COLUMN_ALIASES.get(key_norm)
+                if mapped:
+                    canonical_row[mapped] = raw_val
+
+            for req_col in ("ProductRelated", "ProductRelated_Duration"):
+                if req_col not in canonical_row or str(canonical_row[req_col]).strip() == "":
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            f"Row {idx} is missing required column '{req_col}'. "
+                            "Include at least ProductRelated (pages viewed) and ProductRelated_Duration (seconds)."
+                        ),
+                    )
+
+            parsed_dict: dict[str, Any] = {}
+            for col in PRODUCTION_INPUT_COLUMNS:
+                raw_val = canonical_row.get(col)
+                is_missing = raw_val is None or str(raw_val).strip() == ""
+                if is_missing:
+                    auto_filled_set.add(col)
+                    parsed_dict[col] = defaults[col]
+                    continue
+
+                if col in int_fields:
+                    parsed_dict[col] = _parse_int_value(raw_val, col, idx)
+                elif col in float_fields:
+                    parsed_dict[col] = _parse_float_value(raw_val, col, idx)
+                elif col == "Weekend":
+                    parsed_dict[col] = _parse_bool_flag(raw_val, col, idx)
+                elif col == "Month":
+                    m_text = str(raw_val).strip().lower()
+                    if m_text not in MONTH_NORMALIZATION:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=f"Row {idx}: unrecognized Month '{raw_val}'. Use e.g. Feb, Mar, May, June, Jul..Dec.",
+                        )
+                    parsed_dict[col] = MONTH_NORMALIZATION[m_text]
+                elif col == "VisitorType":
+                    v_text = str(raw_val).strip().lower().replace("-", "_").replace(" ", "_")
+                    if v_text in {"returning_visitor", "returning", "repeat", "repeat_visitor"}:
+                        parsed_dict[col] = "Returning_Visitor"
+                    elif v_text in {"new_visitor", "new", "first_time", "first_time_visitor"}:
+                        parsed_dict[col] = "New_Visitor"
+                    elif v_text == "other":
+                        parsed_dict[col] = "Other"
+                    else:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=f"Row {idx}: VisitorType must be Returning_Visitor, New_Visitor, or Other (got '{raw_val}').",
+                        )
+
+            try:
+                model_obj = SessionFeaturesInput(**parsed_dict)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Row {idx} has an invalid session value: {exc}",
+                ) from exc
+
+            validated_models.append(model_obj)
+            labels.append(row_label or f"Visit #{idx}")
+            actual_outcomes.append(row_actual)
+
+        ordered_dicts = [
+            {col: getattr(m, col) for col in PRODUCTION_INPUT_COLUMNS} for m in validated_models
+        ]
+        batch_df = pd.DataFrame(ordered_dicts, columns=list(PRODUCTION_INPUT_COLUMNS))
+        probs = self.pipeline.predict_proba(batch_df)[:, 1]
+        preds = (probs >= self.threshold).astype(int)
+
+        def describe_top_signal(d: dict[str, Any], p: float) -> str:
+            prd = int(d["ProductRelated"])
+            prd_d = float(d["ProductRelated_Duration"])
+            adm = int(d["Administrative"])
+            vis = str(d["VisitorType"])
+            month = str(d["Month"])
+            if p >= self.threshold:
+                if prd >= 25 and adm >= 2:
+                    return f"{prd} products viewed + {adm} cart/account checks"
+                if prd >= 25:
+                    return f"Deep browsing ({prd} products · {_format_duration_short(prd_d)})"
+                if adm >= 2:
+                    return f"Checked cart/account {adm}x ({month})"
+                if month == "Nov":
+                    return f"Peak Nov timing + {prd} products"
+                return f"{'Returning' if vis == 'Returning_Visitor' else 'New'} shopper · {_format_duration_short(prd_d)}"
+            if prd <= 5:
+                return f"Brief visit ({prd} product pages)"
+            if prd_d < 120:
+                return f"Short browse time ({_format_duration_short(prd_d)})"
+            return f"Browsed {prd} pages without cart check"
+
+        sessions_out: list[BatchSessionRowResult] = []
+        for idx, (m_obj, row_d, prob, pred, lbl, act) in enumerate(
+            zip(validated_models, ordered_dicts, probs, preds, labels, actual_outcomes), start=1
+        ):
+            sessions_out.append(
+                BatchSessionRowResult(
+                    row_index=idx,
+                    session_label=lbl,
+                    probability=round(float(prob), 4),
+                    predicted_label=1 if int(pred) == 1 else 0,
+                    actual_revenue=act,
+                    top_signal=describe_top_signal(row_d, float(prob)),
+                    features=m_obj,
+                )
+            )
+
+        total_n = len(sessions_out)
+        likely_mask = preds == 1
+        likely_count = int(np.sum(likely_mask))
+        avg_chance = float(np.mean(probs))
+        highest_chance = float(np.max(probs))
+
+        outcome_check: BatchOutcomeCheck | None = None
+        if all(a is not None for a in actual_outcomes):
+            y_actual = np.array([1 if a else 0 for a in actual_outcomes], dtype=int)
+            outcome_check = BatchOutcomeCheck(
+                actual_buyers=int(np.sum(y_actual == 1)),
+                spotted_buyers=int(np.sum((y_actual == 1) & likely_mask)),
+                missed_buyers=int(np.sum((y_actual == 1) & (~likely_mask))),
+                false_alarms=int(np.sum((y_actual == 0) & likely_mask)),
+            )
+
+        # Direct side-by-side numeric attribute highlights (no essays).
+        group_hi = [d for d, is_hi in zip(ordered_dicts, likely_mask) if is_hi]
+        group_lo = [d for d, is_hi in zip(ordered_dicts, likely_mask) if not is_hi]
+
+        def mean_of(items: list[dict[str, Any]], key: str) -> float:
+            return float(np.mean([float(it[key]) for it in items])) if items else 0.0
+
+        highlights: list[BatchAttributeHighlight] = []
+        if group_hi and group_lo:
+            hi_prd = mean_of(group_hi, "ProductRelated")
+            lo_prd = mean_of(group_lo, "ProductRelated")
+            highlights.append(
+                BatchAttributeHighlight(
+                    attribute="ProductRelated",
+                    label="Product Pages Viewed",
+                    buyer_value=f"{hi_prd:.0f} avg",
+                    other_value=f"{lo_prd:.0f} avg",
+                    takeaway=f"Likely buyers view {hi_prd / max(lo_prd, 1.0):.1f}× more product pages",
+                )
+            )
+            hi_dur = mean_of(group_hi, "ProductRelated_Duration")
+            lo_dur = mean_of(group_lo, "ProductRelated_Duration")
+            highlights.append(
+                BatchAttributeHighlight(
+                    attribute="ProductRelated_Duration",
+                    label="Time on Products",
+                    buyer_value=_format_duration_short(hi_dur),
+                    other_value=_format_duration_short(lo_dur),
+                    takeaway=f"Likely buyers spend {_format_duration_short(max(0.0, hi_dur - lo_dur))} longer browsing",
+                )
+            )
+        else:
+            all_prd = mean_of(ordered_dicts, "ProductRelated")
+            all_dur = mean_of(ordered_dicts, "ProductRelated_Duration")
+            highlights.append(
+                BatchAttributeHighlight(
+                    attribute="ProductRelated",
+                    label="Product Pages Viewed",
+                    buyer_value=f"{all_prd:.0f} avg",
+                    other_value="18 store median",
+                    takeaway=f"Uploaded visits average {all_prd:.0f} product pages",
+                )
+            )
+            highlights.append(
+                BatchAttributeHighlight(
+                    attribute="ProductRelated_Duration",
+                    label="Time on Products",
+                    buyer_value=_format_duration_short(all_dur),
+                    other_value="10m store median",
+                    takeaway=f"Average product browsing duration is {_format_duration_short(all_dur)}",
+                )
+            )
+
+        with_adm_idx = [i for i, d in enumerate(ordered_dicts) if int(d["Administrative"]) > 0]
+        no_adm_idx = [i for i, d in enumerate(ordered_dicts) if int(d["Administrative"]) == 0]
+        if with_adm_idx and no_adm_idx:
+            p_adm_hi = float(np.mean(likely_mask[with_adm_idx])) * 100.0
+            p_adm_lo = float(np.mean(likely_mask[no_adm_idx])) * 100.0
+            highlights.append(
+                BatchAttributeHighlight(
+                    attribute="Administrative",
+                    label="Checked Cart / Account",
+                    buyer_value=f"{p_adm_hi:.0f}% likely",
+                    other_value=f"{p_adm_lo:.0f}% likely",
+                    takeaway="Visitors checking cart/account convert much more often",
+                )
+            )
+
+        ret_idx = [i for i, d in enumerate(ordered_dicts) if d["VisitorType"] == "Returning_Visitor"]
+        new_idx = [i for i, d in enumerate(ordered_dicts) if d["VisitorType"] == "New_Visitor"]
+        if ret_idx and new_idx:
+            p_ret = float(np.mean(likely_mask[ret_idx])) * 100.0
+            p_new = float(np.mean(likely_mask[new_idx])) * 100.0
+            highlights.append(
+                BatchAttributeHighlight(
+                    attribute="VisitorType",
+                    label="Returning vs New",
+                    buyer_value=f"{p_ret:.0f}% Returning",
+                    other_value=f"{p_new:.0f}% New",
+                    takeaway=f"{len(ret_idx)} returning vs {len(new_idx)} first-time visitors",
+                )
+            )
+
+        band_defs = [
+            ("0–10%", 0.0, 0.10, False),
+            ("10–22%", 0.10, self.threshold, False),
+            ("22–40%", self.threshold, 0.40, True),
+            ("40–60%", 0.40, 0.60, True),
+            ("60%+", 0.60, 1.01, True),
+        ]
+        dist_bins = [
+            BatchDistributionBin(
+                label=lbl,
+                count=int(np.sum((probs >= lo) & (probs < hi))),
+                likely_buyer=is_b,
+            )
+            for lbl, lo, hi, is_b in band_defs
+        ]
+
+        # Sort returned rows highest buying chance first so top opportunities appear right away.
+        sessions_out.sort(key=lambda s: (-s.probability, s.row_index))
+
+        return BatchAnalyzeResponse(
+            total_sessions=total_n,
+            likely_buyers_count=likely_count,
+            likely_buyers_pct=round(likely_count / total_n, 4),
+            avg_buy_chance=round(avg_chance, 4),
+            highest_chance=round(highest_chance, 4),
+            threshold=self.threshold,
+            auto_filled_columns=sorted(auto_filled_set, key=lambda c: PRODUCTION_INPUT_COLUMNS.index(c)),
+            outcome_check=outcome_check,
+            attribute_highlights=highlights,
+            distribution_bins=dist_bins,
+            sessions=sessions_out,
         )

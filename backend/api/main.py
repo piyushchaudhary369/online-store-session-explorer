@@ -31,6 +31,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.api.schemas import (
+    BatchAnalyzeRequest,
+    BatchAnalyzeResponse,
+    DemoCsvResponse,
     HealthResponse,
     HoldoutAnalysisResponse,
     HoldoutPredictionsResponse,
@@ -41,6 +44,7 @@ from backend.api.schemas import (
     ScoreResponse,
     SessionDetailResponse,
     SessionFeaturesInput,
+    StoreInsightsResponse,
 )
 from backend.api.service import ExplorerService
 from backend.ml.data import PROJECT_ROOT
@@ -262,6 +266,43 @@ def create_app() -> FastAPI:
     ) -> HoldoutAnalysisResponse:
         """Return 76-point threshold sweep, 10-bin calibration, and probability histogram."""
         return service.get_holdout_analysis(selected_threshold=selected_threshold)
+
+    @app.get(
+        "/api/store-insights",
+        response_model=StoreInsightsResponse,
+        tags=["Store Owner"],
+    )
+    async def get_store_insights(
+        service: ExplorerService = Depends(get_service),
+    ) -> StoreInsightsResponse:
+        """Return plain-English store-wide browsing-to-purchase patterns from historical visits."""
+        return service.get_store_insights()
+
+    @app.get(
+        "/api/store-demo-csv",
+        response_model=DemoCsvResponse,
+        tags=["Store Owner"],
+    )
+    async def get_store_demo_csv(
+        service: ExplorerService = Depends(get_service),
+    ) -> DemoCsvResponse:
+        """Return a ready-to-run 25-visit sample CSV for trying batch store analysis."""
+        return service.get_demo_csv()
+
+    @app.post(
+        "/api/analyze-batch",
+        response_model=BatchAnalyzeResponse,
+        tags=["Store Owner"],
+    )
+    async def analyze_batch_sessions(
+        payload: BatchAnalyzeRequest,
+        service: ExplorerService = Depends(get_service),
+    ) -> BatchAnalyzeResponse:
+        """
+        Validate, sanitize, score, and summarize uploaded store sessions while
+        blocking post-checkout Google Analytics leakage columns with HTTP 422.
+        """
+        return service.analyze_batch(payload)
 
     # Optional production static hosting: only activates when a built frontend
     # exists at `frontend/dist/index.html`. Unknown `/api/*` paths still 404.

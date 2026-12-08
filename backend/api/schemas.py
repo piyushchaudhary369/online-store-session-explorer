@@ -365,3 +365,112 @@ class HoldoutAnalysisResponse(BaseModel):
     positive_rate: float
     n_test: int
     probability_histogram: list[ProbabilityHistogramBin]
+
+
+class InsightBucket(BaseModel):
+    """Single aggregated bucket in a store browsing-behavior trend chart."""
+
+    label: str
+    sessions: int
+    buyers: int
+    purchase_rate: float
+    lift_vs_avg: float
+
+
+class InsightDimension(BaseModel):
+    """One interactive dimension explaining how store browsing relates to purchases."""
+
+    dimension_id: Literal["products_viewed", "time_spent", "visitor_type", "season_month"]
+    title: str
+    headline: str
+    buckets: list[InsightBucket]
+
+
+class StoreInsightsOverview(BaseModel):
+    """High-level historical store baseline summary across development visits."""
+
+    total_sessions: int
+    overall_purchase_rate: float
+    buyer_median_products: int
+    non_buyer_median_products: int
+    buyer_median_minutes: float
+    non_buyer_median_minutes: float
+
+
+class StoreInsightsResponse(BaseModel):
+    """Aggregated store browsing insights for `GET /api/store-insights`."""
+
+    overview: StoreInsightsOverview
+    dimensions: list[InsightDimension]
+
+
+class DemoCsvResponse(BaseModel):
+    """Downloadable 25-row sample store visits CSV for trying batch analysis."""
+
+    filename: str
+    row_count: int
+    csv_text: str
+
+
+class BatchAnalyzeRequest(BaseModel):
+    """Batch session payload accepting raw CSV text or parsed JSON rows (max 500)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    csv_text: str | None = Field(default=None, max_length=600_000)
+    rows: list[dict[str, Any]] | None = Field(default=None, max_length=500)
+
+
+class BatchAttributeHighlight(BaseModel):
+    """Direct side-by-side numeric takeaway contrasting likely buyers vs other visits."""
+
+    attribute: str
+    label: str
+    buyer_value: str
+    other_value: str
+    takeaway: str
+
+
+class BatchDistributionBin(BaseModel):
+    """Buy-chance score band count across uploaded store visits."""
+
+    label: str
+    count: int
+    likely_buyer: bool
+
+
+class BatchOutcomeCheck(BaseModel):
+    """Post-hoc verification summary when uploaded past visits include Revenue/Purchased."""
+
+    actual_buyers: int
+    spotted_buyers: int
+    missed_buyers: int
+    false_alarms: int
+
+
+class BatchSessionRowResult(BaseModel):
+    """One scored row from an uploaded store batch with plain-English top signal."""
+
+    row_index: int
+    session_label: str
+    probability: float
+    predicted_label: Literal[0, 1]
+    actual_revenue: bool | None = None
+    top_signal: str
+    features: SessionFeaturesInput
+
+
+class BatchAnalyzeResponse(BaseModel):
+    """Direct numeric conclusions and per-visit predictions for `POST /api/analyze-batch`."""
+
+    total_sessions: int
+    likely_buyers_count: int
+    likely_buyers_pct: float
+    avg_buy_chance: float
+    highest_chance: float
+    threshold: float
+    auto_filled_columns: list[str]
+    outcome_check: BatchOutcomeCheck | None = None
+    attribute_highlights: list[BatchAttributeHighlight]
+    distribution_bins: list[BatchDistributionBin]
+    sessions: list[BatchSessionRowResult]

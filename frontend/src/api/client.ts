@@ -11,6 +11,8 @@
  */
 
 import type {
+  BatchAnalyzeResponse,
+  DemoCsvResponse,
   HealthResponse,
   HoldoutAnalysisResponse,
   HoldoutPredictionsResponse,
@@ -22,6 +24,7 @@ import type {
   ScoreResponse,
   SessionDetailResponse,
   SessionFeaturesInput,
+  StoreInsightsResponse,
 } from "../types/api";
 
 interface FastApiValidationItem {
@@ -231,4 +234,19 @@ export function fetchHoldoutAnalysis(
 ): Promise<HoldoutAnalysisResponse> {
   const qs = buildQuery({ selected_threshold: selectedThreshold });
   return requestJson<HoldoutAnalysisResponse>(`/api/holdout/analysis${qs}`);
+}
+
+export function fetchStoreInsights(): Promise<StoreInsightsResponse> {
+  return requestJson<StoreInsightsResponse>("/api/store-insights");
+}
+
+export function fetchStoreDemoCsv(): Promise<DemoCsvResponse> {
+  return requestJson<DemoCsvResponse>("/api/store-demo-csv");
+}
+
+export function analyzeBatchCsv(csvText: string): Promise<BatchAnalyzeResponse> {
+  return requestJson<BatchAnalyzeResponse>("/api/analyze-batch", {
+    method: "POST",
+    body: JSON.stringify({ csv_text: csvText }),
+  });
 }

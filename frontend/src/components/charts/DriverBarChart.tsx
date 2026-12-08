@@ -9,22 +9,25 @@ interface DriverBarChartProps {
   drivers: FeatureDriver[];
   title?: string;
   maxItems?: number;
+  variant?: "analyst" | "retail";
 }
 
 /**
  * Diverging horizontal SVG bar chart on a high-contrast Deep Ink plate
- * displaying per-feature log-odds impact against the training baseline.
+ * displaying per-feature impact against the typical store visit baseline.
  */
 export const DriverBarChart: React.FC<DriverBarChartProps> = ({
   drivers,
   title = "Top Key Drivers vs. Typical Session",
   maxItems = 6,
+  variant = "analyst",
 }) => {
   if (!drivers.length) {
     return null;
   }
 
   const visibleDrivers = drivers.slice(0, maxItems);
+  const isRetail = variant === "retail";
 
   const svgWidth = 680;
   const rowHeight = 36;
@@ -36,29 +39,32 @@ export const DriverBarChart: React.FC<DriverBarChartProps> = ({
   const zeroX = labelColWidth + chartWidth / 2;
   const svgHeight = topPad + visibleDrivers.length * rowHeight + bottomPad;
 
-  const maxAbsImpact = Math.max(
-    0.25,
-    ...visibleDrivers.map((d) => Math.abs(d.log_odds_impact))
-  );
+  const maxAbsImpact = isRetail
+    ? Math.max(0.05, ...visibleDrivers.map((d) => Math.abs(d.prob_impact)))
+    : Math.max(0.25, ...visibleDrivers.map((d) => Math.abs(d.log_odds_impact)));
   const halfPlot = chartWidth / 2 - 10;
 
   return (
     <div className="card-ink" data-testid="driver-bar-chart">
       <div className="card-ink-header">
         <div className="card-title">{title}</div>
-        <span className="card-ink-meta">Log-odds impact</span>
+        <span className="card-ink-meta">
+          {isRetail ? "Chance shift vs. typical shopper" : "Log-odds impact"}
+        </span>
       </div>
 
       <div className="card-ink-legend">
         <span>
-          <strong style={{ color: "var(--dark-cobalt)" }}>■ ↑</strong> Raises odds
+          <strong style={{ color: "var(--dark-cobalt)" }}>■ ↑</strong>{" "}
+          {isRetail ? "Helps buying chance" : "Raises odds"}
         </span>
         <span>
           <strong style={{ color: "var(--dark-terracotta)" }}>■ ↓</strong>{" "}
-          Lowers odds
+          {isRetail ? "Holds chance back" : "Lowers odds"}
         </span>
         <span>
-          <strong style={{ color: "var(--dark-slate)" }}>■ ·</strong> Baseline
+          <strong style={{ color: "var(--dark-slate)" }}>■ ·</strong>{" "}
+          {isRetail ? "Average for store" : "Baseline"}
         </span>
       </div>
 
@@ -77,7 +83,7 @@ export const DriverBarChart: React.FC<DriverBarChartProps> = ({
           fontFamily="var(--font-mono)"
           fill="var(--dark-terracotta)"
         >
-          ← Lower Odds
+          {isRetail ? "← Pulls Down" : "← Lower Odds"}
         </text>
         <text
           x={zeroX}
@@ -87,7 +93,7 @@ export const DriverBarChart: React.FC<DriverBarChartProps> = ({
           fontFamily="var(--font-mono)"
           fill="var(--dark-slate)"
         >
-          0.00
+          {isRetail ? "Typical" : "0.00"}
         </text>
         <text
           x={labelColWidth + chartWidth - 4}
@@ -97,7 +103,7 @@ export const DriverBarChart: React.FC<DriverBarChartProps> = ({
           fontFamily="var(--font-mono)"
           fill="var(--dark-cobalt)"
         >
-          Higher Odds →
+          {isRetail ? "Boosts Chance →" : "Higher Odds →"}
         </text>
 
         {[-0.5, 0.5].map((frac) => {
@@ -126,8 +132,8 @@ export const DriverBarChart: React.FC<DriverBarChartProps> = ({
 
         {visibleDrivers.map((driver, idx) => {
           const yCenter = topPad + idx * rowHeight + rowHeight / 2;
-          const impact = driver.log_odds_impact;
-          const isZero = Math.abs(impact) < 1e-6;
+          const impact = isRetail ? driver.prob_impact : driver.log_odds_impact;
+          const isZero = Math.abs(impact) < (isRetail ? 0.0005 : 1e-6);
           const isUp = impact > 0;
           const barLen = isZero
             ? 0

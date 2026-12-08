@@ -4,6 +4,7 @@ interface PurchaseGaugeProps {
   probability: number;
   threshold: number;
   predictedLabel: 0 | 1;
+  variant?: "analyst" | "retail";
 }
 
 /**
@@ -80,6 +81,7 @@ export const PurchaseGauge: React.FC<PurchaseGaugeProps> = ({
   probability,
   threshold,
   predictedLabel,
+  variant = "analyst",
 }) => {
   const animatedProb = useAnimatedNumber(probability);
   const probPct = Math.min(100, Math.max(0, probability * 100));
@@ -162,7 +164,9 @@ export const PurchaseGauge: React.FC<PurchaseGaugeProps> = ({
           fontWeight={600}
           fill="var(--ink-primary)"
         >
-          Cutoff {Math.round(threshold * 100)}%
+          {variant === "retail"
+            ? `Alert ${Math.round(threshold * 100)}%`
+            : `Cutoff ${Math.round(threshold * 100)}%`}
         </text>
 
         {/* Needle Indicator */}
@@ -222,7 +226,9 @@ export const PurchaseGauge: React.FC<PurchaseGaugeProps> = ({
           }}
           data-testid="score-probability"
         >
-          {(animatedProb * 100).toFixed(2)}%
+          {variant === "retail"
+            ? `${Math.round(animatedProb * 100)}%`
+            : `${(animatedProb * 100).toFixed(2)}%`}
         </div>
         <div
           className="mono"
@@ -232,9 +238,13 @@ export const PurchaseGauge: React.FC<PurchaseGaugeProps> = ({
             marginTop: "6px",
           }}
         >
-          {marginPp >= 0
-            ? `+${marginPp.toFixed(1)} pts above ${Math.round(threshold * 100)}% buyer cutoff`
-            : `${marginPp.toFixed(1)} pts below ${Math.round(threshold * 100)}% buyer cutoff`}
+          {variant === "retail"
+            ? isBuyer
+              ? `This customer has a ${Math.round(probability * 100)}% chance of buying`
+              : `Only a ${Math.round(probability * 100)}% chance right now (store alert starts at ${Math.round(threshold * 100)}%)`
+            : marginPp >= 0
+              ? `+${marginPp.toFixed(1)} pts above ${Math.round(threshold * 100)}% buyer cutoff`
+              : `${marginPp.toFixed(1)} pts below ${Math.round(threshold * 100)}% buyer cutoff`}
         </div>
       </div>
     </div>

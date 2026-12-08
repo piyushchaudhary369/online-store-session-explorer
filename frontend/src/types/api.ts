@@ -334,3 +334,89 @@ export interface HoldoutAnalysisResponse {
   n_test: number;
   probability_histogram: ProbabilityHistogramBin[];
 }
+
+export interface InsightBucket {
+  label: string;
+  sessions: number;
+  buyers: number;
+  purchase_rate: number;
+  lift_vs_avg: number;
+}
+
+export type InsightDimensionId =
+  | "products_viewed"
+  | "time_spent"
+  | "visitor_type"
+  | "season_month";
+
+export interface InsightDimension {
+  dimension_id: InsightDimensionId;
+  title: string;
+  headline: string;
+  buckets: InsightBucket[];
+}
+
+export interface StoreInsightsOverview {
+  total_sessions: number;
+  overall_purchase_rate: number;
+  buyer_median_products: number;
+  non_buyer_median_products: number;
+  buyer_median_minutes: number;
+  non_buyer_median_minutes: number;
+}
+
+export interface StoreInsightsResponse {
+  overview: StoreInsightsOverview;
+  dimensions: InsightDimension[];
+}
+
+export interface DemoCsvResponse {
+  filename: string;
+  row_count: number;
+  csv_text: string;
+}
+
+export interface BatchAttributeHighlight {
+  attribute: string;
+  label: string;
+  buyer_value: string;
+  other_value: string;
+  takeaway: string;
+}
+
+export interface BatchDistributionBin {
+  label: string;
+  count: number;
+  likely_buyer: boolean;
+}
+
+export interface BatchOutcomeCheck {
+  actual_buyers: number;
+  spotted_buyers: number;
+  missed_buyers: number;
+  false_alarms: number;
+}
+
+export interface BatchSessionRowResult {
+  row_index: number;
+  session_label: string;
+  probability: number;
+  predicted_label: 0 | 1;
+  actual_revenue: boolean | null;
+  top_signal: string;
+  features: SessionFeaturesInput;
+}
+
+export interface BatchAnalyzeResponse {
+  total_sessions: number;
+  likely_buyers_count: number;
+  likely_buyers_pct: number;
+  avg_buy_chance: number;
+  highest_chance: number;
+  threshold: number;
+  auto_filled_columns: string[];
+  outcome_check: BatchOutcomeCheck | null;
+  attribute_highlights: BatchAttributeHighlight[];
+  distribution_bins: BatchDistributionBin[];
+  sessions: BatchSessionRowResult[];
+}

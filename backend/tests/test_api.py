@@ -514,3 +514,85 @@ def test_holdout_analysis_sweep_calibration_and_histogram(client: TestClient) ->
     shifted = shifted_res.json()
     assert shifted["selected_threshold"] == 0.40
     assert shifted["selected_summary"]["flagged_count"] < data["selected_summary"]["flagged_count"]
+
+
+def test_store_insights_endpoint(client: TestClient) -> None:
+    """Verify `/api/store-insights` aggregates the 9,764 historical sessions cleanly."""
+    response = client.get("/api/store-insights")
+    assert response.status_code == 200
+    data = response.json()
+
+    overview = data["overview"]
+    assert overview["total_sessions"] == 9764
+    assert 0.14 <= overview["overall_purchase_rate"] <= 0.17
+    assert overview["buyer_median_products"] > overview["non_buyer_median_products"]
+    assert overview["buyer_median_minutes"] > overview["non_buyer_median_minutes"]
+
+    dims = data["dimensions"]
+    assert [d["dimension_id"] for d in dims] == [
+        "products_viewed",
+        "time_spent",
+        "visitor_type",
+        "season_month",
+    ]
+    for dim in dims:
+        assert sum(b["sessions"] for b in dim["buckets"]) == 9764
+
+
+def test_store_demo_csv_and_batch_analysis(client: TestClient) -> None:
+    """Verify `/api/store-demo-csv` and `/api/analyze-batch` handle demo & minimal CSVs."""
+    demo_res = client.get("/api/store-demo-csv")
+    assert demo_res.status_code == 200
+    demo_data = demo_res.json()
+    assert demo_data["row_count"] == 25
+    assert "PageValues" not in demo_data["csv_text"]
+    assert "ExitRates" not in demo_data["csv_text"]
+
+    # Score demo CSV (includes optional Revenue column held out from features).
+    batch_res = client.post("/api/analyze-batch", json={"csv_text": demo_data["csv_text"]})
+    assert batch_res.status_code == 200
+    body = batch_res.json()
+    assert body["total_sessions"] == 25
+    assert body["outcome_check"] is not None
+    assert body["outcome_check"]["actual_buyers"] == 8
+    assert sum(b["count"] for b in body["distribution_bins"]) == 25
+    assert len(body["attribute_highlights"]) >= 2
+    assert len(body["sessions"]) == 25
+    assert "OperatingSystems" in body["auto_filled_columns"]
+
+    # Score minimal merchant CSV using friendly column aliases (without OS/Browser/Revenue).
+    minimal_csv = (
+        "session_id,product_pages,product_time,month,visitor_type,weekend\n"
+        "shopper_a,42,1850,Nov,Returning,true\n"
+        "shopper_b,2,45,May,New,false\n"
+    )
+    min_res = client.post("/api/analyze-batch", json={"csv_text": minimal_csv})
+    assert min_res.status_code == 200
+    min_body = min_res.json()
+    assert min_body["total_sessions"] == 2
+    assert min_body["outcome_check"] is None
+    assert len(min_body["sessions"]) == 2
+    assert min_body["sessions"][0]["probability"] >= min_body["sessions"][1]["probability"]
+
+
+@pytest.mark.parametrize("leaky_col", ["PageValues", "ExitRates", "BounceRates"])
+def test_analyze_batch_rejects_leaky_columns_with_422(
+    client: TestClient,
+    leaky_col: str,
+) -> None:
+    """Batch upload must reject post-checkout Google Analytics columns with HTTP 422."""
+    csv_text = f"ProductRelated,ProductRelated_Duration,{leaky_col}\n12,300,15.5\n"
+    response = client.post("/api/analyze-batch", json={"csv_text": csv_text})
+    assert response.status_code == 422
+    assert leaky_col in response.json()["detail"]
+
+
+def test_analyze_batch_rejects_missing_required_or_empty_csv(client: TestClient) -> None:
+    """Batch upload rejects empty input or missing required browsing columns."""
+    empty_res = client.post("/api/analyze-batch", json={"csv_text": "   "})
+    assert empty_res.status_code == 422
+
+    missing_dur_csv = "ProductRelated,Month\n10,Nov\n"
+    missing_res = client.post("/api/analyze-batch", json={"csv_text": missing_dur_csv})
+    assert missing_res.status_code == 422
+    assert "ProductRelated_Duration" in missing_res.json()["detail"]
